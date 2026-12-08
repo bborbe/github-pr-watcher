@@ -36,7 +36,9 @@ Two independent decision chains run per PR — see [`docs/watcher-decision-chain
 | `STAGE` | yes | — | Deployment stage (`dev` or `prod`) |
 | `CLUSTER` | no | `nuke` | Cluster name stamped on the `cluster` label of the `github_api_*` counters |
 | `TRUSTED_AUTHORS` | yes | — | Comma-separated trusted GitHub logins; empty list refuses startup |
-| `LISTEN` | no | `:9090` | HTTP listen address (`/healthz`, `/readiness`, `/metrics`, `/check`, `/trigger`) |
+| `MENTION_HANDLE` | no | `@ben-pr-review-agent` | The string a trusted author writes into a PR body or comment to ask for a review (see § Review on mention). Matched case-insensitively as a whole token. It is a match string, not a GitHub account. Empty disables mention detection |
+| `WEBHOOK_SECRET` | no | — | GitHub webhook secret used to verify the HMAC signature of `/webhook/github-pr` deliveries. Empty rejects every delivery |
+| `LISTEN` | no | `:9090` | HTTP listen address (`/healthz`, `/readiness`, `/metrics`, `/check`, `/trigger`, `/webhook/github-pr`) |
 | `POLL_INTERVAL` | no | `5m` | Poll interval (Go duration string) |
 | `REPO_SCOPE` | no | `bborbe` | GitHub user or org to search for PRs |
 | `REPO_ALLOWLIST` | no | — | Comma-separated host-qualified repo allowlist (`host/owner/repo`); empty means allow-all |
@@ -248,6 +250,7 @@ the shared App token.
 | `/metrics` | GET | Prometheus metrics |
 | `/check` | POST | Run a poll cycle in the background; returns 200 immediately |
 | `/trigger` | POST | Fire a single-PR review by URL (`?url=<pr_url>`); reuses the filter chain and trust evaluation |
+| `/webhook/github-pr` | POST | GitHub webhook receiver (HMAC-verified with `WEBHOOK_SECRET`). `pull_request` deliveries start a review and post the merge gates; `issue_comment` and `pull_request_review_comment` deliveries are read for a mention only (see § Review on mention) |
 
 ### Single-PR Trigger Known Limit
 
@@ -263,6 +266,44 @@ While a PR is parked, `github_pr_watcher_parked_prs{repo="<owner/repo>",pr="<n>"
 
 - **Oversized PR** — call `/trigger?url=<pr_url>&force=true`. Force skips the oversized park and composes a fresh, reviewable record. A forced run within an hour of the park being published is suppressed as in-flight (the parked publish counts as an in-flight review and the SHA carries no verdict), so wait out that hour or restart the watcher before forcing.
 - **Untrusted author** — add the login to `TRUSTED_AUTHORS` and restart the watcher: the list is read at startup, so the change takes effect only after a restart. Then push a new commit (new SHA), or call `/trigger?url=<pr_url>&force=true` — the forced run salts the title with a retry token, so it lands on a fresh record. A plain `/trigger` for the same SHA does not: it composes the same title as the parked record, and the controller's `create-if-not-exists` is idempotent (see above). Force does not skip the trust check. A forced run within an hour of the park is likewise suppressed as in-flight — wait it out or restart the watcher. If the PR is also oversized, a new push parks again, so only the forced `/trigger` path applies.
+
+## Review on mention
+
+By default every push to a PR is reviewed. A repo can switch that off and be reviewed only when asked, in its default-branch `.maintainer.yaml`:
+
+```yaml
+prReviewer:
+  triggerMode: mention   # absent or "automatic": review every push
+```
+
+On such a repo the poll loop, the push-triggered webhook command and the unreviewed scanner publish no review, and its PRs do not appear on `github_pr_watcher_unreviewed_prs`. Everything that is not an LLM review keeps working: the merge gates, the override label, auto-merge arming, update-branch, the dep-bump supersede and the mechanical override. An operator `/trigger` is an explicit ask and is never suppressed. The file is cached for five minutes, so a mode change takes up to that long to apply; a file that cannot be read or parsed falls back to automatic.
+
+### Asking for a review
+
+Write the handle (`MENTION_HANDLE`, default `@ben-pr-review-agent`) in one of three places:
+
+| Where | GitHub event | Read when |
+|---|---|---|
+| PR description | `pull_request` | the PR is opened with the handle in its body, or an edit adds the handle to a body that did not have it |
+| PR conversation comment | `issue_comment` | the comment is created |
+| Review (diff) comment | `pull_request_review_comment` | the comment is created |
+
+The handle is matched case-insensitively as a whole token: `@ben-pr-review-agent.` and `@Ben-PR-Review-Agent` match, `@ben-pr-review-agent-2` does not. Editing a comment, or editing a PR title, asks for nothing.
+
+A mention works on every repo, not only mention-mode ones. It reviews the PR as it is — a draft or a `WIP` title does not hold it back, while the bot-author, age and repo-allowlist filters still apply. Each mention is a forced run: a second mention on an unchanged head SHA produces a second review, and one that arrives while the previous review of that head is still running is dropped by the in-flight guard (see § Single-PR Trigger Known Limit).
+
+### Who may ask
+
+The login that wrote the comment (or opened/edited the PR) must be listed in `TRUSTED_AUTHORS` — exact and case-sensitive. A mention from anyone else is acknowledged and ignored. The PR author is checked separately, as for every review: a trusted commenter cannot get an untrusted author's PR auto-reviewed.
+
+### GitHub App setup
+
+The App must subscribe to the **Issue comment** and **Pull request review comment** events in addition to **Pull request**, all delivered to `/webhook/github-pr`. Without them a mention in a comment never reaches the watcher.
+
+### Limits
+
+- **No backfill.** A mention is seen only through its webhook delivery. If that delivery is lost — the watcher was down, GitHub did not deliver — nothing notices: the poll loop and the unreviewed scanner both leave mention-mode repos alone. Mention again, or call `/trigger`.
+- **The handle is a match string.** It is not a GitHub account, so GitHub neither autocompletes it nor notifies anyone. A typo is silently not a mention, and the handle matches wherever it appears in the text, including a quote or a code block.
 
 ## Development
 

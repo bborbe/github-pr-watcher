@@ -2693,7 +2693,9 @@ var _ = Describe("pkg.Watcher", func() {
 			pollWith(prBot(), mechanicalAuthors, trustBot)
 
 			expectReviewOnly()
-			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(1))
+			// One read by the mechanical gate, one by the review path's
+			// mention-mode check.
+			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(2))
 			Expect(ghClient.ListPRFilesCallCount()).To(Equal(1))
 		})
 
@@ -2701,7 +2703,9 @@ var _ = Describe("pkg.Watcher", func() {
 			pollWith(prBot(), []string{"someone-else[bot]"}, trustBot)
 
 			expectReviewOnly()
-			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(0))
+			// The mechanical gate stopped before its config read; the single
+			// read is the review path's mention-mode check.
+			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(1))
 			Expect(ghClient.ListPRFilesCallCount()).To(Equal(0))
 		})
 
@@ -2712,7 +2716,9 @@ var _ = Describe("pkg.Watcher", func() {
 			_, cmd := createSender.SendCommandArgsForCall(0)
 			Expect(cmd.Frontmatter["task_type"]).To(Equal("pr-review"))
 			Expect(cmd.Frontmatter["phase"]).To(Equal("human_review"))
-			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(0))
+			// The mechanical gate stopped before its config read; the single
+			// read is the review path's mention-mode check.
+			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(1))
 		})
 
 		It("author case differs -> review only", func() {
@@ -2725,7 +2731,9 @@ var _ = Describe("pkg.Watcher", func() {
 			)
 
 			expectReviewOnly()
-			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(0))
+			// The mechanical gate stopped before its config read; the single
+			// read is the review path's mention-mode check.
+			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(1))
 		})
 
 		It("autoMerge.trivial false -> review only", func() {
@@ -2752,6 +2760,29 @@ var _ = Describe("pkg.Watcher", func() {
 			pr := prBot()
 			pr.IsDraft = true
 			pollWith(pr, mechanicalAuthors, trustBot)
+
+			Expect(createSender.SendCommandCallCount()).To(Equal(0))
+		})
+
+		// Mention mode withholds the LLM review only. The mechanical override is
+		// a separate opt-in and involves no reviewer, so it still approves.
+		It("mention-mode repo, qualifying bump -> override still published", func() {
+			mentionOptedIn := optedIn
+			mentionOptedIn.PrReviewer.TriggerMode = maintainerconfig.MentionTriggerMode
+			ghClient.GetMaintainerConfigReturns(mentionOptedIn, nil)
+			pollWith(prBot(), mechanicalAuthors, trustBot)
+
+			Expect(createSender.SendCommandCallCount()).To(Equal(1))
+			_, cmd := createSender.SendCommandArgsForCall(0)
+			Expect(cmd.Frontmatter["task_type"]).To(Equal("pr-override"))
+		})
+
+		It("mention-mode repo, non-trivial bump -> neither override nor review", func() {
+			mentionOptedIn := optedIn
+			mentionOptedIn.PrReviewer.TriggerMode = maintainerconfig.MentionTriggerMode
+			ghClient.GetMaintainerConfigReturns(mentionOptedIn, nil)
+			ghClient.ListPRFilesReturns(nonMechanical, nil)
+			pollWith(prBot(), mechanicalAuthors, trustBot)
 
 			Expect(createSender.SendCommandCallCount()).To(Equal(0))
 		})
@@ -3022,7 +3053,9 @@ var _ = Describe("pkg.Watcher", func() {
 			Expect(createSender.SendCommandCallCount()).To(Equal(1))
 			_, cmd := createSender.SendCommandArgsForCall(0)
 			Expect(cmd.Frontmatter["task_type"]).To(Equal("pr-review"))
-			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(0))
+			// The mechanical gate stopped before its config read; the single
+			// read is the review path's mention-mode check.
+			Expect(ghClient.GetMaintainerConfigCallCount()).To(Equal(1))
 		})
 
 		It("send fails -> override retried, no review", func() {

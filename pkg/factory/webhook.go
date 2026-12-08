@@ -10,6 +10,7 @@ import (
 	"github.com/bborbe/github-pr-watcher/pkg/coalesce"
 	"github.com/bborbe/github-pr-watcher/pkg/command"
 	"github.com/bborbe/github-pr-watcher/pkg/handler"
+	"github.com/bborbe/github-pr-watcher/pkg/trust"
 	libtime "github.com/bborbe/time"
 )
 
@@ -18,6 +19,10 @@ import (
 // delivery on /webhook/github-pr, plus the two do-not-merge gate commands and
 // the task-link status command. Filter/trust work stays in the in-pod command
 // consumer (shared with /trigger).
+//
+// mentionHandle and mentionTrust configure the mention trigger: a trusted
+// actor writing the handle into a PR body or comment publishes a
+// mention-marked TriggerPRReviewCommand on the same sender.
 func CreateWebhookHandler(
 	sender command.TriggerPRReviewCommandSender,
 	statusSender command.SetDoNotMergeStatusCommandSender,
@@ -25,6 +30,8 @@ func CreateWebhookHandler(
 	taskLinkSender command.SetTaskLinkStatusCommandSender,
 	coalescer coalesce.Coalescer,
 	secret string,
+	mentionHandle string,
+	mentionTrust trust.Trust,
 	metrics handler.WebhookMetrics,
 	clock libtime.CurrentDateTimeGetter,
 ) handler.WebhookHandler {
@@ -35,6 +42,8 @@ func CreateWebhookHandler(
 		taskLinkSender,
 		coalescer,
 		secret,
+		mentionHandle,
+		mentionTrust,
 		metrics,
 		clock,
 	)

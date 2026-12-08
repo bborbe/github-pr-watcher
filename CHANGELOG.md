@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v0.31.4
 
+- feat: a repo can opt out of automatic reviews with `.maintainer.yaml` `prReviewer.triggerMode: mention`. Such a repo is reviewed only when a `TRUSTED_AUTHORS` login writes the handle (`MENTION_HANDLE`, default `@ben-pr-review-agent`) into the PR body, a PR comment or a review comment; the webhook receiver now reads `issue_comment` and `pull_request_review_comment` events for it. A mention reviews drafts and WIP-titled PRs too, and a repeated mention on an unchanged head produces a second review. On a mention-mode repo the poll loop, the webhook's push-triggered command and the unreviewed scanner publish no review; an operator `/trigger` still does. A repo without the key behaves as before, and an unreadable `.maintainer.yaml` falls back to automatic.
 - chore: update Go to 1.27.5 and github.com/bborbe/agent to v0.151.0, github.com/bborbe/errors to v1.7.2, github.com/bborbe/http to v1.29.0, github.com/bborbe/maintainer to v0.53.0, github.com/bborbe/notification to v0.7.14, github.com/bborbe/run to v1.13.1, github.com/bborbe/sentry to v1.11.2, github.com/bborbe/service to v1.12.3, github.com/bborbe/vault-cli to v0.207.1, github.com/onsi/ginkgo/v2 to v2.36.0, github.com/onsi/gomega to v1.45.0
 
 ## v0.31.3

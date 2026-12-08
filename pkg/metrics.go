@@ -22,10 +22,12 @@ type Metrics interface {
 	// IncPRPublished increments the PR-published counter with the given command label.
 	// command: "create", "update_frontmatter", "skipped", "error", "override",
 	// "override_skipped", "override_mechanical", "inflight_skipped",
-	// "override_owns_sha"
+	// "override_owns_sha", "mention_mode" (an automatic review suppressed
+	// because the repo is reviewed only on a mention)
 	IncPRPublished(command string)
 	// IncWebhookDelivery increments the webhook delivery counter with the given result label.
-	// result: "success", "skip"
+	// result: "success", "skip", "coalesced", "trailing", "error", "mention"
+	// (a trusted mention published a review command)
 	IncWebhookDelivery(result string)
 	// IncWebhookSignatureRejected increments the webhook signature-rejection counter.
 	IncWebhookSignatureRejected()
@@ -166,10 +168,10 @@ func init() {
 	for _, result := range []string{"success", "rate_limited", "github_error"} {
 		pollCyclesTotal.WithLabelValues(result).Add(0)
 	}
-	for _, cmd := range []string{"create", "update_frontmatter", "skipped", "error", "trust_error", "kafka_error", "override", "override_skipped", "override_mechanical", "deferred", "coalesced", "auto_merge", "auto_merge_skipped", "auto_merge_not_trivial", "auto_merge_labeled", "inflight_skipped", "override_owns_sha"} {
+	for _, cmd := range []string{"create", "update_frontmatter", "skipped", "error", "trust_error", "kafka_error", "override", "override_skipped", "override_mechanical", "deferred", "coalesced", "auto_merge", "auto_merge_skipped", "auto_merge_not_trivial", "auto_merge_labeled", "inflight_skipped", "override_owns_sha", "mention_mode"} {
 		prPublishedTotal.WithLabelValues(cmd).Add(0)
 	}
-	for _, result := range []string{"success", "skip", "coalesced", "trailing", "error"} {
+	for _, result := range []string{"success", "skip", "coalesced", "trailing", "error", "mention"} {
 		webhookDeliveriesTotal.WithLabelValues(result).Add(0)
 	}
 	// Pre-initialise every label pair so rate() has data from the first scrape
