@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.31.3
 
 - fix: a PR that leaves the parked set is published with a salted review title, its park entry is retained (excluded from the parked metric) while the park record stays open, and that record is recorded as superseded so it closes once a verdict lands. Previously the publish reused the deterministic title the park record already owned, so the controller rejected it with `ErrTaskAlreadyExists` and the PR stayed neither parked nor reviewed until an operator forced a `/trigger` — measured 2026-12-08 on `bborbe/trading-strimzi-topic-controller#5`, unparked by a `.reviewignore` landing at an unchanged head SHA. The retained entry is persisted, so the decision survives a pod restart.
 
