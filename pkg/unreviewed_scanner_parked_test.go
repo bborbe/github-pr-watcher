@@ -16,6 +16,7 @@ import (
 	"github.com/bborbe/github-pr-watcher/mocks"
 	"github.com/bborbe/github-pr-watcher/pkg"
 	"github.com/bborbe/github-pr-watcher/pkg/filter"
+	"github.com/bborbe/github-pr-watcher/pkg/reviewignore"
 	"github.com/bborbe/github-pr-watcher/pkg/trust"
 	libtime "github.com/bborbe/time"
 	. "github.com/onsi/ginkgo/v2"
@@ -177,6 +178,38 @@ var _ = Describe("pkg.UnreviewedScanner parked PR metric", func() {
 		Expect(fakeMetrics.SetParkedPRsCallCount()).To(Equal(2))
 		Expect(fakeMetrics.SetParkedPRsArgsForCall(1)).To(BeEmpty())
 		Expect(readLedger()).NotTo(HaveKey("bborbe/repo#42"))
+	})
+
+	It("publishes a salted review when a .reviewignore unparks the PR at the same SHA", func() {
+		// Scan 1: raw-oversized with no exclusion, so the PR parks and its park
+		// record takes the deterministic review title path.
+		searchOpenReturns(openPR(42, now.Add(-libtime.Hour)))
+		ghClient.GetPRDetailsReturns(details("sha-a", 20), nil)
+		ghClient.GetReviewIgnoreReturns(reviewignore.Parse(nil), nil)
+		scanner := newScanner()
+		scanner.Scan(ctx)
+		Expect(publisher.PublishCreateCallCount()).To(Equal(0))
+		Expect(readLedger()).To(HaveKey("bborbe/repo#42"))
+
+		// Scan 2: a .reviewignore lands on the default branch. Same head SHA,
+		// now under the limit — the park record still owns the title path, so a
+		// plain publish would be rejected with ErrTaskAlreadyExists.
+		ghClient.GetReviewIgnoreReturns(reviewignore.Parse([]byte("vendor/\n")), nil)
+		ghClient.ListPRFilesReturns([]pkg.PRFile{
+			{Filename: "vendor/big.go", Additions: 15},
+		}, nil)
+		ghClient.ListReviewsReturns(nil, nil)
+		scanner.Scan(ctx)
+
+		Expect(publisher.PublishCreateCallCount()).To(Equal(0))
+		Expect(publisher.PublishRedriveCallCount()).To(Equal(1))
+		_, pr, taskID, superseded, _ := publisher.PublishRedriveArgsForCall(0)
+		Expect(pr.Number).To(Equal(42))
+		Expect(superseded).To(Equal(pkg.DeriveTaskID("bborbe", "repo", 42, "sha-a").String()))
+		Expect(taskID).To(Equal(
+			pkg.DeriveTaskIDForce("bborbe", "repo", 42, "sha-a", "unparked").String(),
+		))
+		Expect(taskID).NotTo(Equal(superseded))
 	})
 
 	It("clears the series when the PR is closed", func() {

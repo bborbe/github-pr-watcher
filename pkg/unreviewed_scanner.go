@@ -185,6 +185,13 @@ type unreviewedRetry struct {
 type unreviewedCandidate struct {
 	pr      PullRequest
 	details PRDetails
+	// unparked marks a PR that left the park ledger during this scan. Its park
+	// record at the same head SHA still owns the deterministic review title
+	// path, so a plain publish is rejected with ErrTaskAlreadyExists and no
+	// reviewer ever runs — measured 2026-12-08 on
+	// bborbe/trading-strimzi-topic-controller#5. retryCandidate publishes these
+	// through publishUnparked, which salts the title.
+	unparked bool
 }
 
 type unreviewedScanner struct {
@@ -277,7 +284,14 @@ func (s *unreviewedScanner) Scan(ctx context.Context) {
 		if !counted {
 			continue
 		}
-		candidates = append(candidates, unreviewedCandidate{pr: pr, details: details})
+		// ledgered && !parked: the PR left the park ledger this scan. Its park
+		// record at this head SHA still occupies the deterministic review title
+		// path, so the publish must be salted (see publishUnparked).
+		candidates = append(candidates, unreviewedCandidate{
+			pr:       pr,
+			details:  details,
+			unparked: ledgered,
+		})
 	}
 
 	// Recorded before the retry pass so the watcher's silence line reads this
@@ -474,6 +488,16 @@ func (s *unreviewedScanner) retryCandidate(
 				entry.attempts, s.cfg.RetryMax)
 			return retrySkipped
 		}
+		// An unparked PR's deterministic title is occupied by its own park
+		// record, so a plain retry (same id, same title) is rejected with
+		// ErrTaskAlreadyExists. publishedID records the salted id the unpark
+		// publish used: while it differs from the deterministic id the park
+		// record is still pending close, so every publish must stay salted. The
+		// marker is in-memory, so after a pod restart the stale re-drive below
+		// takes over — it salts too, and records the same superseded record.
+		if c.unparked || (entry.publishedID != "" && entry.publishedID != taskID) {
+			return s.publishUnparked(ctx, c, taskID, entry, now)
+		}
 		return s.publishRetry(ctx, c, taskID, entry, now)
 	}
 
@@ -518,6 +542,48 @@ func (s *unreviewedScanner) publishRetry(
 	glog.Infof("unreviewed retry pr=%s/%s#%d sha=%s task_id=%s attempt=%d/%d",
 		c.pr.Owner, c.pr.Repo, c.pr.Number, c.details.HeadSHA, taskID,
 		entry.attempts+1, s.cfg.RetryMax)
+	return retryPublished
+}
+
+// unparkTaskIDSalt salts the task id of the review published when a PR leaves
+// the park ledger. It is constant rather than a timestamp so a re-scan of the
+// same (PR, head SHA) re-sends the same title, which the controller dedups,
+// instead of minting a sibling record every cycle.
+const unparkTaskIDSalt = "unparked"
+
+// publishUnparked publishes the review for a PR that just left the park ledger.
+//
+// The park record at this (PR, head SHA) still owns the deterministic review
+// title path, so PublishCreate is rejected with ErrTaskAlreadyExists and no
+// reviewer ever runs. It therefore reuses the re-drive shape: a salted task id
+// whose title carries a `retry-<token>` segment (the axis the controller dedups
+// on), and the deterministic id recorded as the superseded record so
+// CompleteRedriven closes the park record once a verdict at the head SHA proves
+// the review ran.
+func (s *unreviewedScanner) publishUnparked(
+	ctx context.Context,
+	c unreviewedCandidate,
+	taskID string,
+	entry unreviewedRetry,
+	now libtime.DateTime,
+) retryOutcome {
+	unparkID := DeriveTaskIDForce(
+		c.pr.Owner, c.pr.Repo, c.pr.Number, c.details.HeadSHA, unparkTaskIDSalt,
+	).String()
+	if !s.publisher.PublishRedrive(ctx, c.pr, unparkID, taskID, c.details) {
+		glog.Infof("unreviewed suppress pr=%s/%s#%d sha=%s reason=unpark_publish_declined",
+			c.pr.Owner, c.pr.Repo, c.pr.Number, c.details.HeadSHA)
+		return retrySuppressed
+	}
+	s.retryState[taskID] = unreviewedRetry{
+		prKey:       prKey(c.pr),
+		attempts:    entry.attempts + 1,
+		lastAttempt: now,
+		publishedID: unparkID,
+	}
+	s.metrics.IncUnreviewedRetry(c.pr.Owner + "/" + c.pr.Repo)
+	glog.Infof("unreviewed unparked publish pr=%s/%s#%d sha=%s task_id=%s superseded_task_id=%s",
+		c.pr.Owner, c.pr.Repo, c.pr.Number, c.details.HeadSHA, unparkID, taskID)
 	return retryPublished
 }
 
