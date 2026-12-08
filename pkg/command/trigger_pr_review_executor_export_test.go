@@ -38,6 +38,7 @@ var _ = func(
 	ghClient pkg.GitHubClient,
 	createSender task.CreateCommandSender,
 	taskCreationFilter filter.TaskCreationFilter,
+	mentionFilter filter.TaskCreationFilter,
 	trustDecision trust.Trust,
 	mechanicalOverrideAuthors []string,
 	stage string,
@@ -55,7 +56,7 @@ var _ = func(
 ) (*base.EventID, base.Event, error) {
 	return runTriggerPRReview(
 		ctx, tx, obj,
-		ghClient, createSender, taskCreationFilter, trustDecision,
+		ghClient, createSender, taskCreationFilter, mentionFilter, trustDecision,
 		mechanicalOverrideAuthors,
 		stage, maxSlugLen, maxTitleLen, taskSuffix, targetVault,
 		maxAdditions, maxChangedFiles, metrics,

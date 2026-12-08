@@ -102,7 +102,7 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 				ctx,
 				nil,
 				newCommandObject(cmd),
-				ghClient, createSender, taskCreationFilter, trustDecision,
+				ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 				nil,
 				"dev", 80, 200, "", "", 0, 0,
 				pkg.NewMetrics(),
@@ -223,7 +223,7 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 			return db.Update(ctx, func(ctx context.Context, tx libkv.Tx) error {
 				_, _, err := command.RunTriggerPRReview(
 					ctx, tx, newCommandObject(cmd),
-					ghClient, createSender, taskCreationFilter, trustDecision,
+					ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 					nil,
 					"dev", 80, 200, "", "", 0, 0,
 					metrics, g, nil,
@@ -383,7 +383,7 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 		It("AC5: the guard is reachable through the public executor", func() {
 			guardFake := new(mocks.RetryGuard)
 			executor := command.NewTriggerPRReviewCommandExecutor(
-				ghClient, createSender, taskCreationFilter, trustDecision,
+				ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 				nil, "dev", 80, 200, "", "", 0, 0,
 				metrics, guardFake, nil,
 				nil, currentDateTime)
@@ -430,7 +430,7 @@ var _ = Describe("mechanical-override authors defer to the poll path", func() {
 			ctx,
 			nil,
 			newCommandObject(cmd),
-			ghClient, createSender, taskCreationFilter, trustDecision,
+			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			authors,
 			"dev", 80, 200, "", "", 0, 0,
 			pkg.NewMetrics(),
@@ -592,7 +592,7 @@ var _ = Describe(
 				ctx,
 				nil,
 				newCommandObject(publishedCmd),
-				ghClient, executorSender, taskCreationFilter, trustDecision,
+				ghClient, executorSender, taskCreationFilter, taskCreationFilter, trustDecision,
 				nil,
 				"dev", 80, 200, "", "", 0, 0,
 				pkg.NewMetrics(),
@@ -633,7 +633,7 @@ var _ = Describe(
 				ctx,
 				nil,
 				newCommandObject(publishedCmd),
-				ghClient, executorSender, taskCreationFilter, trustDecision,
+				ghClient, executorSender, taskCreationFilter, taskCreationFilter, trustDecision,
 				nil,
 				"dev", 80, 200, "", "", 0, 0,
 				pkg.NewMetrics(),
@@ -702,7 +702,7 @@ var _ = Describe("executor crash recovery (spec 066 AC 16)", func() {
 
 		_, _, err := command.RunTriggerPRReview(
 			killedCtx, nil, commandObject,
-			ghClient, createSender, taskCreationFilter, trustDecision,
+			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
 			"dev", 80, 200, "", "", 0, 0,
 			pkg.NewMetrics(),
@@ -735,7 +735,7 @@ var _ = Describe("executor crash recovery (spec 066 AC 16)", func() {
 
 		_, _, err = command.RunTriggerPRReview(
 			context.Background(), nil, commandObject,
-			ghClient, freshSender, taskCreationFilter, trustDecision,
+			ghClient, freshSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
 			"dev", 80, 200, "", "", 0, 0,
 			pkg.NewMetrics(),
@@ -809,7 +809,7 @@ var _ = Describe("force-true branch (spec 067)", func() {
 			ctx,
 			nil,
 			newCommandObject(cmd),
-			ghClient, createSender, taskCreationFilter, trustDecision,
+			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
 			"dev", 80, 200, "", "", 0, 0,
 			pkg.NewMetrics(),
@@ -923,7 +923,7 @@ var _ = Describe("force-true branch (spec 067)", func() {
 			ctx,
 			nil,
 			newCommandObject(command.TriggerPRReviewCommand{URL: validPRURL, Force: true}),
-			ghClient, createSender, taskCreationFilter, trustDecision,
+			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
 			"dev", 80, 200, "", "", 0, 0,
 			metrics,
@@ -989,7 +989,7 @@ var _ = Describe("override ledger gate", func() {
 			ctx,
 			nil,
 			newCommandObject(command.TriggerPRReviewCommand{URL: validPRURL}),
-			ghClient, createSender, taskCreationFilter, trustDecision,
+			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
 			"dev", 80, 200, "", "", 0, 0,
 			pkg.NewMetrics(),

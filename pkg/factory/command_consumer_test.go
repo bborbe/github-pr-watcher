@@ -53,6 +53,7 @@ var _ = Describe("CreateCommandConsumer", func() {
 			ghClient,
 			createSender,
 			taskCreationFilter,
+			taskCreationFilter,
 			trustDecision,
 			nil,
 			"dev", 80, 200, "", "", 0, 0,

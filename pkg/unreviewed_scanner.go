@@ -771,6 +771,20 @@ func (s *unreviewedScanner) qualify(
 	if !s.precheck(pr, now, ledgered) {
 		return PRDetails{}, false, false, nil
 	}
+	// A repo reviewed only on a mention owes its PRs no automatic review, so
+	// none of them is unreviewed in the sense this scan reports, and re-sending
+	// a review task for one would be the automatic review the repo opted out of.
+	// Checked after precheck so only a PR that would otherwise be a candidate
+	// pays for the (cached) config read, and before the details fetch it saves.
+	//
+	// A config that cannot be read fails open inside MentionMode: the PR is
+	// qualified as on an automatic repo, rather than aborting the scan and
+	// freezing the gauge for every repo on one repo's unparseable file.
+	if MentionMode(ctx, s.ghClient, pr.Owner, pr.Repo) {
+		glog.V(3).Infof("unreviewed skip pr=%s/%s#%d reason=mention_mode",
+			pr.Owner, pr.Repo, pr.Number)
+		return PRDetails{}, false, false, nil
+	}
 	details, ok, err := s.trustedDetails(ctx, pr)
 	if err != nil {
 		return PRDetails{}, false, false, err

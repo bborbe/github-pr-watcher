@@ -1235,8 +1235,56 @@ func (w *watcher) processPR(
 		return prOutcome{updatedAt: pr.UpdatedAt, handled: true}
 	}
 
+	if w.settledByMentionMode(ctx, pr, details, taskIDStr, cursorState, newHeadSHAs) {
+		return prOutcome{updatedAt: pr.UpdatedAt, handled: true}
+	}
+
 	// New (PR, SHA) pair — publish a fresh CreateTaskCommand.
 	return w.publishReviewOutcome(ctx, pr, details, taskIDStr, cursorState, newHeadSHAs)
+}
+
+// settledByMentionMode reports whether the automatic review of this new
+// (PR, SHA) pair is withheld because the repo's `.maintainer.yaml` sets
+// `prReviewer.triggerMode: mention`. Such a repo is reviewed only when a
+// trusted author mentions the reviewer, which arrives through the webhook
+// path, never through this loop.
+//
+// It sits at the last step before the review publish, on purpose. Everything
+// above it in processPR has already run and is left alone: the trivial
+// auto-merge label, the dep-bump supersede, update-branch, auto-merge arming,
+// the override label and the mechanical override are each their own opt-in or
+// their own explicit ask, none of them is an LLM review, and a repo that
+// turned automatic reviews off did not thereby turn those off.
+//
+// The pair is recorded in the cursor exactly as a published one is. Settled is
+// the honest state — nothing further is owed for this head by this loop — and
+// without the entry a PR sitting at the inclusive cursor boundary would be
+// re-read, re-logged and re-counted on every cycle. The consequence: a repo
+// switched back to automatic gets poll-path reviews from the next push on; a
+// head that waited through mention mode is picked up by the unreviewed scanner
+// once the repo is automatic again.
+//
+// A config that cannot be read fails open inside MentionMode, so this returns
+// false and the review is published as it always was.
+func (w *watcher) settledByMentionMode(
+	ctx context.Context,
+	pr PullRequest,
+	details PRDetails,
+	taskIDStr string,
+	cursorState *Cursor,
+	newHeadSHAs map[string]string,
+) bool {
+	if !MentionMode(ctx, w.ghClient, pr.Owner, pr.Repo) {
+		return false
+	}
+	glog.V(2).Infof(
+		"mention mode, no automatic review pr=%s/%s#%d sha=%s",
+		pr.Owner, pr.Repo, pr.Number, details.HeadSHA,
+	)
+	w.metrics.IncPRPublished("mention_mode")
+	cursorState.HeadSHAs[taskIDStr] = details.HeadSHA
+	newHeadSHAs[taskIDStr] = details.HeadSHA
+	return true
 }
 
 // publishReviewOutcome applies the coalescer's decision for a new (PR, SHA) pair

@@ -19,6 +19,7 @@ import (
 	"github.com/bborbe/github-pr-watcher/mocks"
 	"github.com/bborbe/github-pr-watcher/pkg/coalesce"
 	"github.com/bborbe/github-pr-watcher/pkg/handler"
+	"github.com/bborbe/github-pr-watcher/pkg/trust"
 	libhttp "github.com/bborbe/http"
 	libtime "github.com/bborbe/time"
 	. "github.com/onsi/ginkgo/v2"
@@ -26,6 +27,18 @@ import (
 )
 
 const webhookTestSecret = "test-secret"
+
+// webhookTestMentionHandle is the handle the fixtures ask for a review with.
+const webhookTestMentionHandle = "@ben-pr-review-agent"
+
+// webhookTestTrustedActor is the only login allowed to ask by mention.
+const webhookTestTrustedActor = "bborbe"
+
+// webhookTestMentionTrust is the production shape of the mention gate: the
+// exact, case-sensitive author allowlist.
+func webhookTestMentionTrust() trust.Trust {
+	return trust.NewAuthorAllowlist([]string{webhookTestTrustedActor})
+}
 
 // signBody produces the X-Hub-Signature-256 value GitHub would send for a body.
 func signBody(secret string, body []byte) string {
@@ -72,6 +85,8 @@ var _ = Describe("WebhookHandler", func() {
 				taskLinkSender,
 				noOpCoalescer(),
 				webhookTestSecret,
+				webhookTestMentionHandle,
+				webhookTestMentionTrust(),
 				metrics,
 				libtime.NewCurrentDateTime(),
 			),
@@ -177,6 +192,8 @@ var _ = Describe("WebhookHandler", func() {
 					new(mocks.SetTaskLinkStatusCommandSender),
 					noOpCoalescer(),
 					"",
+					webhookTestMentionHandle,
+					webhookTestMentionTrust(),
 					metrics,
 					libtime.NewCurrentDateTime(),
 				),
@@ -479,6 +496,8 @@ var _ = Describe("WebhookHandler", func() {
 					new(mocks.SetTaskLinkStatusCommandSender),
 					gate,
 					webhookTestSecret,
+					webhookTestMentionHandle,
+					webhookTestMentionTrust(),
 					metrics,
 					fakeClock,
 				),

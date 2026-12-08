@@ -84,6 +84,7 @@ var _ = Describe("github_pr_published metric (spec 066 AC 12)", func() {
 			ghClient,
 			createSender,
 			taskCreationFilter,
+			taskCreationFilter,
 			trustDecision,
 			nil,
 			"dev", 80, 200, "", "", 0, 0,

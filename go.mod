@@ -11,7 +11,7 @@ require (
 	github.com/bborbe/kafka v1.30.5
 	github.com/bborbe/kv v1.21.32
 	github.com/bborbe/log v1.7.11
-	github.com/bborbe/maintainer v0.52.2
+	github.com/bborbe/maintainer v0.53.0
 	github.com/bborbe/notification v0.7.13
 	github.com/bborbe/parse v1.12.10
 	github.com/bborbe/run v1.13.0
@@ -110,6 +110,4 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
-exclude (
-	k8s.io/kube-openapi v0.0.0-20260904170622-9ab3195f2a72
-)
+exclude k8s.io/kube-openapi v0.0.0-20260904170622-9ab3195f2a72

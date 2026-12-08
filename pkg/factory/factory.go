@@ -274,6 +274,10 @@ func CreateSetDoNotMergeReviewCommandSender(
 // retryGuard is the process-wide in-flight guard consulted only for forced
 // triggers.
 //
+// mentionFilter is the chain a mention-triggered command is filtered through
+// in place of taskCreationFilter — the same chain minus the draft and
+// WIP-title members.
+//
 // The function is pure composition: no business logic, no conditionals.
 // It uses cdb.RunCommandConsumerTxDefault (auto-wraps the transaction) per
 // the go-cqrs/auto-tx-wrapper-no-manual-wrap rule — do NOT manually wrap
@@ -285,6 +289,7 @@ func CreateCommandConsumer(
 	ghClient pkg.GitHubClient,
 	createSender task.CreateCommandSender,
 	taskCreationFilter filter.TaskCreationFilter,
+	mentionFilter filter.TaskCreationFilter,
 	trustDecision trust.Trust,
 	mechanicalOverrideAuthors []string,
 	stage string,
@@ -306,6 +311,7 @@ func CreateCommandConsumer(
 			ghClient,
 			createSender,
 			taskCreationFilter,
+			mentionFilter,
 			trustDecision,
 			mechanicalOverrideAuthors,
 			stage,

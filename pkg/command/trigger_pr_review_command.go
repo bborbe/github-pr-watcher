@@ -40,6 +40,16 @@ type TriggerPRReviewCommand struct {
 	// being deferred to the poll path. Absent on messages published before the
 	// field existed, so they decode as false and behave as operator requests.
 	Webhook bool `json:"webhook,omitempty"`
+	// Mention marks a command the webhook handler published because a trusted
+	// actor mentioned the reviewer handle in a PR body or comment. It is the
+	// explicit ask a mention-mode repo (`.maintainer.yaml`
+	// `prReviewer.triggerMode: mention`) waits for, so the executor never
+	// suppresses it for that mode, and it bypasses the draft and WIP-title
+	// filters — the author asked for a review of exactly this state. The handler
+	// always pairs it with Force, which is what lets a second mention on an
+	// unchanged head SHA produce a second review. Absent on messages published
+	// before the field existed, so they decode as false.
+	Mention bool `json:"mention,omitempty"`
 }
 
 // Validate enforces the command's schema rules. URL must be non-empty and

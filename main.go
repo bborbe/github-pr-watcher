@@ -156,8 +156,12 @@ type application struct {
 	TopicPrefix base.TopicPrefix `required:"false" arg:"topic-prefix" env:"TOPIC_PREFIX" usage:"Kafka topic prefix for CQRS topic construction"`
 
 	TriggerHandler http.Handler
-	WebhookSecret  string `required:"false" arg:"webhook-secret" env:"WEBHOOK_SECRET" usage:"GitHub webhook secret for HMAC verification of /webhook/github-pr" display:"length"`
+	WebhookSecret  string `required:"false" arg:"webhook-secret" env:"WEBHOOK_SECRET" usage:"GitHub webhook secret for HMAC verification of /webhook/github-pr"                                                                                                                                                    display:"length"`
 	WebhookHandler http.Handler
+	// MentionHandle is a match string, not a GitHub account: GitHub neither
+	// autocompletes nor notifies it. Matching is case-insensitive and on the
+	// whole token.
+	MentionHandle string `required:"false" arg:"mention-handle" env:"MENTION_HANDLE" usage:"Handle a trusted author writes into a PR body or comment to ask for a review; the only thing that starts a review on a repo with .maintainer.yaml prReviewer.triggerMode: mention. Empty disables mention detection."                  default:"@ben-pr-review-agent"`
 }
 
 // resolveAuth determines the GitHub auth mode from environment variables and returns
@@ -276,6 +280,18 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 		filter.NewDraftFilter(),
 		filter.NewBotAuthorFilter(botAllowlist),
 		filter.NewWIPTitleFilter(),
+		filter.NewAgeFilter(maxAge, startTime),
+		filter.NewRepoAllowlistFilter(repoAllowlist),
+	}
+
+	// mentionFilter is the chain a mention-triggered review command is
+	// evaluated against. A mention is the author saying "review this now", which
+	// is exactly what the draft and WIP-title gates wait for, so those two are
+	// dropped. The bot-author, age and repo-allowlist gates stay: a mention
+	// must not pull in a repo outside this watcher's allowlist or a PR the
+	// watcher would never review.
+	mentionFilter := filter.TaskCreationFilters{
+		filter.NewBotAuthorFilter(botAllowlist),
 		filter.NewAgeFilter(maxAge, startTime),
 		filter.NewRepoAllowlistFilter(repoAllowlist),
 	}
@@ -436,6 +452,11 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 	// the receiver posts the do-not-merge commit status where the App holds
 	// the permission, the CHANGES_REQUESTED review that actually holds the PR,
 	// and the task-link commit status the rulesets require.
+	//
+	// The mention trigger is gated on the author allowlist alone, not on
+	// trustDecision: that chain also compares head and base repo, which a
+	// comment delivery does not carry. The executor still runs the full chain
+	// against the PR author before anything is published.
 	webhookHandler := factory.CreateWebhookHandler(
 		triggerPRReviewSender,
 		factory.CreateSetDoNotMergeStatusCommandSender(ctx, syncProducer, a.TopicPrefix),
@@ -443,6 +464,8 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 		factory.CreateSetTaskLinkStatusCommandSender(ctx, syncProducer, a.TopicPrefix),
 		coalescer,
 		a.WebhookSecret,
+		a.MentionHandle,
+		trust.NewAuthorAllowlist(trustedAuthors),
 		metrics,
 		currentDateTime,
 	)
@@ -461,6 +484,7 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 		ghClient, // shared with the watcher
 		createSender,
 		taskCreationFilter,
+		mentionFilter,
 		trustDecision,
 		pkg.ParseMechanicalOverrideAuthors(a.MechanicalOverrideAuthors),
 		a.Stage,
