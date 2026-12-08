@@ -116,8 +116,9 @@ var _ = Describe("pkg.UnreviewedScanner parked PR metric", func() {
 	}
 
 	type ledgerEntry struct {
-		Start string `json:"start"`
-		SHA   string `json:"sha"`
+		Start    string `json:"start"`
+		SHA      string `json:"sha"`
+		Retained bool   `json:"retained"`
 	}
 	readLedger := func() map[string]ledgerEntry {
 		data, err := os.ReadFile(ledgerPath)
@@ -212,42 +213,29 @@ var _ = Describe("pkg.UnreviewedScanner parked PR metric", func() {
 		Expect(taskID).NotTo(Equal(superseded))
 	})
 
-	It("keeps the salted title after a restart, from the redrive ledger", func() {
-		redrive := pkg.NewRedriveLedger(pkg.NewMemDB(), currentDateTime)
-		newScannerWithRedrive := func() pkg.UnreviewedScanner {
-			return pkg.NewUnreviewedScanner(
-				ghClient, publisher, pkg.NewDispatchLedger(), fakeMetrics, currentDateTime,
-				"bborbe", defaultFilter(), trust.NewAuthorAllowlist([]string{"alice"}),
-				"override-review", 10, 0, cfg(),
-				pkg.WithParkLedger(pkg.NewParkLedger(ledgerPath)),
-				pkg.WithUnreviewedRedriveLedger(redrive),
-			)
-		}
-
-		// Scan 1 parks; scan 2 unparks at the same SHA and publishes salted.
+	It("keeps the salted title after a restart, from the retained park entry", func() {
+		// Scan 1 parks; scan 2 unparks at the same SHA and publishes salted,
+		// retaining the park entry instead of dropping it.
 		searchOpenReturns(openPR(42, now.Add(-libtime.Hour)))
 		ghClient.GetPRDetailsReturns(details("sha-a", 20), nil)
 		ghClient.GetReviewIgnoreReturns(reviewignore.Parse(nil), nil)
-		newScannerWithRedrive().Scan(ctx)
+		newScanner().Scan(ctx)
 
 		ghClient.GetReviewIgnoreReturns(reviewignore.Parse([]byte("vendor/\n")), nil)
 		ghClient.ListPRFilesReturns([]pkg.PRFile{
 			{Filename: "vendor/big.go", Additions: 15},
 		}, nil)
 		ghClient.ListReviewsReturns(nil, nil)
-		newScannerWithRedrive().Scan(ctx)
+		newScanner().Scan(ctx)
 		Expect(publisher.PublishRedriveCallCount()).To(Equal(1))
+		Expect(fakeMetrics.SetParkedPRsArgsForCall(1)).To(BeEmpty())
+		Expect(readLedger()).To(HaveKey("bborbe/repo#42"))
+		Expect(readLedger()["bborbe/repo#42"].Retained).To(BeTrue())
 
-		// The real publisher records the supersede; the fake does not, so seed
-		// the durable record the scanner reads after a restart.
-		redrive.Record(ctx, pkg.RetryGuardPR{
-			Owner: "bborbe", Repo: "repo", Number: 42, HeadSHA: "sha-a",
-		}, pkg.DeriveTaskID("bborbe", "repo", 42, "sha-a").String())
-
-		// Pod restart: a fresh scanner with empty in-memory state and a pruned
-		// park ledger. The pending supersede must keep the publish salted
-		// instead of re-sending the deterministic title.
-		newScannerWithRedrive().Scan(ctx)
+		// Pod restart: a fresh scanner reads the ledger file, so the retained
+		// entry still keeps the publish salted instead of re-sending the
+		// deterministic title.
+		newScanner().Scan(ctx)
 		Expect(publisher.PublishCreateCallCount()).To(Equal(0))
 		Expect(publisher.PublishRedriveCallCount()).To(Equal(2))
 	})

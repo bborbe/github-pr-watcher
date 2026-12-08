@@ -26,6 +26,11 @@ const parkLedgerIOTimeout = 2 * time.Second
 type ParkLedgerEntry struct {
 	Start libtime.DateTime `json:"start"`
 	SHA   string           `json:"sha"`
+	// Retained marks an entry kept for a PR that left the parked set but whose
+	// park record still owns the deterministic review title at this SHA. It is
+	// persisted so a restarted pod still knows the title is occupied, and it is
+	// excluded from the parked metric.
+	Retained bool `json:"retained,omitempty"`
 }
 
 // ParkObservation is one PR this complete scan evaluated and found parked.
@@ -36,6 +41,12 @@ type ParkObservation struct {
 	Number    int
 	SHA       string
 	UpdatedAt libtime.DateTime
+	// Retained marks a PR that left the parked set but whose park record still
+	// owns the deterministic review title at this SHA. The entry is kept so the
+	// next scan — or a restarted pod — still salts the publish, but it is not
+	// returned as a parked start, so the metric excludes it. A changed SHA
+	// drops it: the new SHA's title path is free.
+	Retained bool
 }
 
 // ParkedPRStart is a reconciled ledger entry with its identity restored, so
@@ -131,10 +142,24 @@ func (l *parkLedger) Reconcile(
 	starts := make([]ParkedPRStart, 0, len(observations))
 	for _, obs := range observations {
 		key := fmt.Sprintf("%s#%d", obs.Repo, obs.Number)
+		existing, hasExisting := l.entries[key]
+		if obs.Retained {
+			// Keep the entry only while the head SHA is unchanged: a push moves
+			// the head and frees the old title path, so the retained marker has
+			// nothing left to protect.
+			if hasExisting && existing.SHA == obs.SHA {
+				next[key] = ParkLedgerEntry{
+					Start:    existing.Start,
+					SHA:      obs.SHA,
+					Retained: true,
+				}
+			}
+			continue
+		}
 		start := obs.UpdatedAt
 		// Freeze the start on an unchanged SHA, so a comment that moves
 		// updated-at cannot reset the age; a changed SHA restarts at UpdatedAt.
-		if existing, ok := l.entries[key]; ok && existing.SHA == obs.SHA {
+		if hasExisting && existing.SHA == obs.SHA {
 			start = existing.Start
 		}
 		next[key] = ParkLedgerEntry{Start: start, SHA: obs.SHA}

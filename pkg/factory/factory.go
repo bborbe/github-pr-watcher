@@ -163,7 +163,6 @@ func CreateWatcher(
 		taskCreationFilter, trustDecision, overrideLabel,
 		maxAdditions, maxChangedFiles, unreviewedConfig,
 		pkg.WithParkLedger(parkLedger),
-		pkg.WithUnreviewedRedriveLedger(redriveLedger),
 	)
 	return pkg.NewWatcher(
 		ghClient,
