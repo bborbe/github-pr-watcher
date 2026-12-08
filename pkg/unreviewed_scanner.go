@@ -194,6 +194,18 @@ type unreviewedCandidate struct {
 	unparked bool
 }
 
+// newUnreviewedCandidate pairs a qualifying PR with its details. unparked marks
+// a PR that left the park ledger this scan: its park record at the same head SHA
+// still owns the deterministic review title path, so the publish must be salted
+// (see publishUnparked).
+func newUnreviewedCandidate(
+	pr PullRequest,
+	details PRDetails,
+	unparked bool,
+) unreviewedCandidate {
+	return unreviewedCandidate{pr: pr, details: details, unparked: unparked}
+}
+
 type unreviewedScanner struct {
 	// mu serialises Scan. /check runs Poll through a background handler whose
 	// ParallelSkipper de-duplicates /check calls only, not /check against the
@@ -284,14 +296,7 @@ func (s *unreviewedScanner) Scan(ctx context.Context) {
 		if !counted {
 			continue
 		}
-		// ledgered && !parked: the PR left the park ledger this scan. Its park
-		// record at this head SHA still occupies the deterministic review title
-		// path, so the publish must be salted (see publishUnparked).
-		candidates = append(candidates, unreviewedCandidate{
-			pr:       pr,
-			details:  details,
-			unparked: ledgered,
-		})
+		candidates = append(candidates, newUnreviewedCandidate(pr, details, ledgered))
 	}
 
 	// Recorded before the retry pass so the watcher's silence line reads this
