@@ -185,6 +185,50 @@ type unreviewedRetry struct {
 type unreviewedCandidate struct {
 	pr      PullRequest
 	details PRDetails
+	// unparked marks a PR that left the park ledger during this scan. Its park
+	// record at the same head SHA still owns the deterministic review title
+	// path, so a plain publish is rejected with ErrTaskAlreadyExists and no
+	// reviewer ever runs — measured 2026-12-08 on
+	// bborbe/trading-strimzi-topic-controller#5. retryCandidate publishes these
+	// through publishUnparked, which salts the title.
+	unparked bool
+}
+
+// retainedObservation returns the ledger observation that keeps an unparked
+// PR's park entry alive while its park record still owns the review title at
+// the same head SHA, or nil when the PR was not ledgered.
+//
+// The entry is what makes the salt decision durable: the scan reads the ledger
+// from disk on every cycle, so a restarted pod still sees that the deterministic
+// title is occupied. Reconcile keeps the entry but excludes it from the parked
+// metric.
+func retainedObservation(
+	pr PullRequest,
+	details PRDetails,
+	ledgered bool,
+) []ParkObservation {
+	if !ledgered {
+		return nil
+	}
+	return []ParkObservation{{
+		Repo:      pr.Owner + "/" + pr.Repo,
+		Number:    pr.Number,
+		SHA:       details.HeadSHA,
+		UpdatedAt: pr.UpdatedAt,
+		Retained:  true,
+	}}
+}
+
+// newUnreviewedCandidate pairs a qualifying PR with its details. unparked marks
+// a PR that left the park ledger this scan: its park record at the same head SHA
+// still owns the deterministic review title path, so the publish must be salted
+// (see publishUnparked).
+func newUnreviewedCandidate(
+	pr PullRequest,
+	details PRDetails,
+	unparked bool,
+) unreviewedCandidate {
+	return unreviewedCandidate{pr: pr, details: details, unparked: unparked}
 }
 
 type unreviewedScanner struct {
@@ -277,7 +321,8 @@ func (s *unreviewedScanner) Scan(ctx context.Context) {
 		if !counted {
 			continue
 		}
-		candidates = append(candidates, unreviewedCandidate{pr: pr, details: details})
+		candidates = append(candidates, newUnreviewedCandidate(pr, details, ledgered))
+		observations = append(observations, retainedObservation(pr, details, ledgered)...)
 	}
 
 	// Recorded before the retry pass so the watcher's silence line reads this
@@ -474,6 +519,9 @@ func (s *unreviewedScanner) retryCandidate(
 				entry.attempts, s.cfg.RetryMax)
 			return retrySkipped
 		}
+		if needsSaltedPublish(c, taskID, entry) {
+			return s.publishUnparked(ctx, c, taskID, entry, now)
+		}
 		return s.publishRetry(ctx, c, taskID, entry, now)
 	}
 
@@ -518,6 +566,75 @@ func (s *unreviewedScanner) publishRetry(
 	glog.Infof("unreviewed retry pr=%s/%s#%d sha=%s task_id=%s attempt=%d/%d",
 		c.pr.Owner, c.pr.Repo, c.pr.Number, c.details.HeadSHA, taskID,
 		entry.attempts+1, s.cfg.RetryMax)
+	return retryPublished
+}
+
+// needsSaltedPublish reports whether this candidate's review must be published
+// under a salted title because a park record still owns the deterministic one.
+//
+// Two sources:
+//
+//   - unparked: the PR's park entry is retained in the file-backed ledger while
+//     the park record at this head SHA is open, and the scan re-reads that file
+//     every cycle — so this survives a pod restart.
+//   - publishedID: this process already published the salted review, which
+//     covers the cycle in which the retained entry has just been written.
+func needsSaltedPublish(
+	c unreviewedCandidate,
+	taskID string,
+	entry unreviewedRetry,
+) bool {
+	return c.unparked || (entry.publishedID != "" && entry.publishedID != taskID)
+}
+
+// unparkTaskIDSalt salts the task id of the review published when a PR leaves
+// the park ledger. It is constant rather than a timestamp so a re-scan of the
+// same (PR, head SHA) re-sends the same title, which the controller dedups,
+// instead of minting a sibling record every cycle.
+const unparkTaskIDSalt = "unparked"
+
+// publishUnparked publishes the review for a PR that just left the park ledger.
+//
+// The park record at this (PR, head SHA) still owns the deterministic review
+// title path, so PublishCreate is rejected with ErrTaskAlreadyExists and no
+// reviewer ever runs. It therefore reuses the re-drive shape: a salted task id
+// whose title carries a `retry-<token>` segment (the axis the controller dedups
+// on), and the deterministic id recorded as the superseded record so
+// CompleteRedriven closes the park record once a verdict at the head SHA proves
+// the review ran.
+func (s *unreviewedScanner) publishUnparked(
+	ctx context.Context,
+	c unreviewedCandidate,
+	taskID string,
+	entry unreviewedRetry,
+	now libtime.DateTime,
+) retryOutcome {
+	unparkID := DeriveTaskIDForce(
+		c.pr.Owner, c.pr.Repo, c.pr.Number, c.details.HeadSHA, unparkTaskIDSalt,
+	).String()
+	if !s.publisher.PublishRedrive(ctx, c.pr, unparkID, taskID, c.details) {
+		// Record the salted id even though nothing was published: the park
+		// record still owns the deterministic title, so the next scan must not
+		// fall back to it.
+		s.retryState[taskID] = unreviewedRetry{
+			prKey:       prKey(c.pr),
+			attempts:    entry.attempts,
+			lastAttempt: now,
+			publishedID: unparkID,
+		}
+		glog.Infof("unreviewed suppress pr=%s/%s#%d sha=%s reason=unpark_publish_declined",
+			c.pr.Owner, c.pr.Repo, c.pr.Number, c.details.HeadSHA)
+		return retrySuppressed
+	}
+	s.retryState[taskID] = unreviewedRetry{
+		prKey:       prKey(c.pr),
+		attempts:    entry.attempts + 1,
+		lastAttempt: now,
+		publishedID: unparkID,
+	}
+	s.metrics.IncUnreviewedRetry(c.pr.Owner + "/" + c.pr.Repo)
+	glog.Infof("unreviewed unparked publish pr=%s/%s#%d sha=%s task_id=%s superseded_task_id=%s",
+		c.pr.Owner, c.pr.Repo, c.pr.Number, c.details.HeadSHA, unparkID, taskID)
 	return retryPublished
 }
 

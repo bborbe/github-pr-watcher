@@ -16,6 +16,7 @@ import (
 	"github.com/bborbe/github-pr-watcher/mocks"
 	"github.com/bborbe/github-pr-watcher/pkg"
 	"github.com/bborbe/github-pr-watcher/pkg/filter"
+	"github.com/bborbe/github-pr-watcher/pkg/reviewignore"
 	"github.com/bborbe/github-pr-watcher/pkg/trust"
 	libtime "github.com/bborbe/time"
 	. "github.com/onsi/ginkgo/v2"
@@ -115,8 +116,9 @@ var _ = Describe("pkg.UnreviewedScanner parked PR metric", func() {
 	}
 
 	type ledgerEntry struct {
-		Start string `json:"start"`
-		SHA   string `json:"sha"`
+		Start    string `json:"start"`
+		SHA      string `json:"sha"`
+		Retained bool   `json:"retained"`
 	}
 	readLedger := func() map[string]ledgerEntry {
 		data, err := os.ReadFile(ledgerPath)
@@ -177,6 +179,65 @@ var _ = Describe("pkg.UnreviewedScanner parked PR metric", func() {
 		Expect(fakeMetrics.SetParkedPRsCallCount()).To(Equal(2))
 		Expect(fakeMetrics.SetParkedPRsArgsForCall(1)).To(BeEmpty())
 		Expect(readLedger()).NotTo(HaveKey("bborbe/repo#42"))
+	})
+
+	It("publishes a salted review when a .reviewignore unparks the PR at the same SHA", func() {
+		// Scan 1: raw-oversized with no exclusion, so the PR parks and its park
+		// record takes the deterministic review title path.
+		searchOpenReturns(openPR(42, now.Add(-libtime.Hour)))
+		ghClient.GetPRDetailsReturns(details("sha-a", 20), nil)
+		ghClient.GetReviewIgnoreReturns(reviewignore.Parse(nil), nil)
+		scanner := newScanner()
+		scanner.Scan(ctx)
+		Expect(publisher.PublishCreateCallCount()).To(Equal(0))
+		Expect(readLedger()).To(HaveKey("bborbe/repo#42"))
+
+		// Scan 2: a .reviewignore lands on the default branch. Same head SHA,
+		// now under the limit — the park record still owns the title path, so a
+		// plain publish would be rejected with ErrTaskAlreadyExists.
+		ghClient.GetReviewIgnoreReturns(reviewignore.Parse([]byte("vendor/\n")), nil)
+		ghClient.ListPRFilesReturns([]pkg.PRFile{
+			{Filename: "vendor/big.go", Additions: 15},
+		}, nil)
+		ghClient.ListReviewsReturns(nil, nil)
+		scanner.Scan(ctx)
+
+		Expect(publisher.PublishCreateCallCount()).To(Equal(0))
+		Expect(publisher.PublishRedriveCallCount()).To(Equal(1))
+		_, pr, taskID, superseded, _ := publisher.PublishRedriveArgsForCall(0)
+		Expect(pr.Number).To(Equal(42))
+		Expect(superseded).To(Equal(pkg.DeriveTaskID("bborbe", "repo", 42, "sha-a").String()))
+		Expect(taskID).To(Equal(
+			pkg.DeriveTaskIDForce("bborbe", "repo", 42, "sha-a", "unparked").String(),
+		))
+		Expect(taskID).NotTo(Equal(superseded))
+	})
+
+	It("keeps the salted title after a restart, from the retained park entry", func() {
+		// Scan 1 parks; scan 2 unparks at the same SHA and publishes salted,
+		// retaining the park entry instead of dropping it.
+		searchOpenReturns(openPR(42, now.Add(-libtime.Hour)))
+		ghClient.GetPRDetailsReturns(details("sha-a", 20), nil)
+		ghClient.GetReviewIgnoreReturns(reviewignore.Parse(nil), nil)
+		newScanner().Scan(ctx)
+
+		ghClient.GetReviewIgnoreReturns(reviewignore.Parse([]byte("vendor/\n")), nil)
+		ghClient.ListPRFilesReturns([]pkg.PRFile{
+			{Filename: "vendor/big.go", Additions: 15},
+		}, nil)
+		ghClient.ListReviewsReturns(nil, nil)
+		newScanner().Scan(ctx)
+		Expect(publisher.PublishRedriveCallCount()).To(Equal(1))
+		Expect(fakeMetrics.SetParkedPRsArgsForCall(1)).To(BeEmpty())
+		Expect(readLedger()).To(HaveKey("bborbe/repo#42"))
+		Expect(readLedger()["bborbe/repo#42"].Retained).To(BeTrue())
+
+		// Pod restart: a fresh scanner reads the ledger file, so the retained
+		// entry still keeps the publish salted instead of re-sending the
+		// deterministic title.
+		newScanner().Scan(ctx)
+		Expect(publisher.PublishCreateCallCount()).To(Equal(0))
+		Expect(publisher.PublishRedriveCallCount()).To(Equal(2))
 	})
 
 	It("clears the series when the PR is closed", func() {
