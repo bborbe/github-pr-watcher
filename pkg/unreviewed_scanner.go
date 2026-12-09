@@ -219,6 +219,29 @@ func retainedObservation(
 	}}
 }
 
+// ensureParkRecord publishes the park record for a PR this scan found parked.
+//
+// The ledger entry and the parked metric come from the scan's own `parked()`
+// decision, while the vault record is written by the watcher's poll path
+// (`publishReviewOutcome`). The two are independent, so a poll-path skip — a
+// `Settled` decision from the webhook path, a cursor-window exclusion, or a
+// failed publish — leaves a ledger entry with no record and nothing reconciles
+// it. Re-publishing here closes that gap: the controller dedups on the title
+// path, so a record that already exists makes this a no-op, and a scan that
+// finds the publish declined retries on the next cycle.
+func (s *unreviewedScanner) ensureParkRecord(
+	ctx context.Context,
+	pr PullRequest,
+	details PRDetails,
+) {
+	taskID := DeriveTaskID(pr.Owner, pr.Repo, pr.Number, details.HeadSHA).String()
+	if s.publisher.PublishCreate(ctx, pr, taskID, details) {
+		return
+	}
+	glog.Infof("unreviewed park publish declined pr=%s/%s#%d sha=%s",
+		pr.Owner, pr.Repo, pr.Number, details.HeadSHA)
+}
+
 // newUnreviewedCandidate pairs a qualifying PR with its details. unparked marks
 // a PR that left the park ledger this scan: its park record at the same head SHA
 // still owns the deterministic review title path, so the publish must be salted
@@ -310,6 +333,7 @@ func (s *unreviewedScanner) Scan(ctx context.Context) {
 			return
 		}
 		if parked {
+			s.ensureParkRecord(ctx, pr, details)
 			observations = append(observations, ParkObservation{
 				Repo:      pr.Owner + "/" + pr.Repo,
 				Number:    pr.Number,

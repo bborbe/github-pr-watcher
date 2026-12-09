@@ -189,7 +189,7 @@ var _ = Describe("pkg.UnreviewedScanner parked PR metric", func() {
 		ghClient.GetReviewIgnoreReturns(reviewignore.Parse(nil), nil)
 		scanner := newScanner()
 		scanner.Scan(ctx)
-		Expect(publisher.PublishCreateCallCount()).To(Equal(0))
+		Expect(publisher.PublishCreateCallCount()).To(Equal(1))
 		Expect(readLedger()).To(HaveKey("bborbe/repo#42"))
 
 		// Scan 2: a .reviewignore lands on the default branch. Same head SHA,
@@ -202,7 +202,7 @@ var _ = Describe("pkg.UnreviewedScanner parked PR metric", func() {
 		ghClient.ListReviewsReturns(nil, nil)
 		scanner.Scan(ctx)
 
-		Expect(publisher.PublishCreateCallCount()).To(Equal(0))
+		Expect(publisher.PublishCreateCallCount()).To(Equal(1)) // the park record from scan 1
 		Expect(publisher.PublishRedriveCallCount()).To(Equal(1))
 		_, pr, taskID, superseded, _ := publisher.PublishRedriveArgsForCall(0)
 		Expect(pr.Number).To(Equal(42))
@@ -236,8 +236,20 @@ var _ = Describe("pkg.UnreviewedScanner parked PR metric", func() {
 		// entry still keeps the publish salted instead of re-sending the
 		// deterministic title.
 		newScanner().Scan(ctx)
-		Expect(publisher.PublishCreateCallCount()).To(Equal(0))
+		Expect(publisher.PublishCreateCallCount()).To(Equal(1)) // only the park record from scan 1
 		Expect(publisher.PublishRedriveCallCount()).To(Equal(2))
+	})
+
+	It("publishes the park record on every scan so a missing record is reconciled", func() {
+		searchOpenReturns(openPR(42, now.Add(-libtime.Hour)))
+		ghClient.GetPRDetailsReturns(details("sha-a", 20), nil)
+		ghClient.GetReviewIgnoreReturns(reviewignore.Parse(nil), nil)
+		scanner := newScanner()
+		scanner.Scan(ctx)
+		scanner.Scan(ctx)
+		// The controller dedups on the title path, so a repeat publish is a
+		// no-op for a record that exists and the heal for one that does not.
+		Expect(publisher.PublishCreateCallCount()).To(Equal(2))
 	})
 
 	It("clears the series when the PR is closed", func() {
