@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.32.1
 
 - fix: the reviewable size is now derived from the PR's own file list — the same source the `.reviewignore` exclusion is computed from — instead of subtracting a per-file sum from the separately-fetched PR-level total. The two can disagree (measured on `bborbe/trading-core-backtest-agent#7`: the PR reported 119524 additions while its 1132 files summed to 111659), which left a residue no exclusion could remove and parked a PR whose every changed file was excluded. `ComputeExclusion` now carries the file list's totals and `effectiveSize` prefers them.
 
