@@ -4033,14 +4033,16 @@ var _ = Describe("ComputeExclusion", func() {
 	It("sums additions and files for matched paths only", func() {
 		matcher := reviewignore.Parse([]byte("prompts/\nspecs/\n"))
 		Expect(pkg.ComputeExclusion(files, matcher)).To(Equal(
-			pkg.Exclusion{Additions: 516, Files: 3},
+			pkg.Exclusion{Additions: 516, Files: 3, TotalAdditions: 848, TotalFiles: 5},
 		))
 	})
 
 	It("never counts .reviewignore itself, even when the file names itself", func() {
 		matcher := reviewignore.Parse([]byte("prompts/\nspecs/\n.reviewignore\n"))
 		exclusion := pkg.ComputeExclusion(files, matcher)
-		Expect(exclusion).To(Equal(pkg.Exclusion{Additions: 516, Files: 3}))
+		Expect(exclusion).To(Equal(
+			pkg.Exclusion{Additions: 516, Files: 3, TotalAdditions: 848, TotalFiles: 5},
+		))
 		// 4 additions from .reviewignore stay counted toward the gate.
 		Expect(exclusion.Additions).NotTo(Equal(520))
 	})

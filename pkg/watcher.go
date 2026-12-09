@@ -2434,6 +2434,14 @@ type Exclusion struct {
 	Additions int
 	// Files is the number of matched files.
 	Files int
+	// TotalAdditions is the sum of added lines across EVERY file in the PR's
+	// file list, and TotalFiles is that list's length. They exist so the
+	// reviewable size is derived from the same source as the exclusion:
+	// GitHub's PR-level totals and its per-file list are fetched in separate
+	// calls and can disagree, and subtracting a per-file sum from a larger
+	// PR-level total leaves a residue that no exclusion can remove.
+	TotalAdditions int
+	TotalFiles     int
 }
 
 // Empty reports whether the exclusion removed nothing, so callers can skip
@@ -2452,6 +2460,8 @@ func ComputeExclusion(files []PRFile, matcher reviewignore.Matcher) Exclusion {
 	}
 	var e Exclusion
 	for _, f := range files {
+		e.TotalAdditions += f.Additions
+		e.TotalFiles++
 		if matcher.Match(f.Filename) {
 			e.Additions += f.Additions
 			e.Files++
@@ -2485,13 +2495,24 @@ func oversized(
 }
 
 // effectiveSize returns the PR's reviewable added-line and changed-file counts
-// after subtracting the exclusion. Both are clamped at 0: GitHub's PR-level
-// totals and its per-file list are fetched in separate calls and can disagree
-// on a PR that changed between them, and a negative count would silently
-// disable the gate.
+// after subtracting the exclusion. Both are clamped at 0: a negative count would
+// silently disable the gate.
+//
+// When the exclusion was computed it carries the file list's own totals, and
+// those win over the PR-level ones. The two sources are fetched in separate
+// calls and can disagree — measured on bborbe/trading-core-backtest-agent#7,
+// where the PR reported 119524 additions while its 1132 files summed to 111659
+// — and subtracting a per-file sum from the larger PR-level total left 7871
+// added lines on a PR whose every file was excluded, parking it forever. One
+// source for the total and the exclusion is the only arithmetic that can reach
+// zero.
 func effectiveSize(details PRDetails, exclusion Exclusion) (int, int) {
-	additions := max(details.Additions-exclusion.Additions, 0)
-	changedFiles := max(details.ChangedFiles-exclusion.Files, 0)
+	totalAdditions, totalFiles := details.Additions, details.ChangedFiles
+	if exclusion.TotalFiles > 0 {
+		totalAdditions, totalFiles = exclusion.TotalAdditions, exclusion.TotalFiles
+	}
+	additions := max(totalAdditions-exclusion.Additions, 0)
+	changedFiles := max(totalFiles-exclusion.Files, 0)
 	return additions, changedFiles
 }
 
