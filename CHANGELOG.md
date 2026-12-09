@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.32.0
 
 - feat: a repo can opt out of automatic reviews with `.maintainer.yaml` `prReviewer.triggerMode: mention`. Such a repo is reviewed only when a `TRUSTED_AUTHORS` login writes the handle (`MENTION_HANDLE`, default `@ben-pr-review-agent`) into the PR body, a PR comment or a review comment; the webhook receiver now reads `issue_comment` and `pull_request_review_comment` events for it. A mention reviews drafts and WIP-titled PRs too, and a repeated mention on an unchanged head produces a second review. On a mention-mode repo the poll loop, the webhook's push-triggered command and the unreviewed scanner publish no review; an operator `/trigger` still does. A repo without the key behaves as before, and an unreadable `.maintainer.yaml` falls back to automatic.
 
