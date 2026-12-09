@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.32.2
 
 - fix: the unreviewed scanner now publishes the park record for every PR it finds parked, on every scan. The park-ledger entry and the `github_pr_watcher_parked_prs` series come from the scan's own `parked()` decision, while the vault record is written by the watcher's poll path — so a poll-path skip (a `Settled` webhook decision, a cursor-window exclusion, or a failed publish) left a ledger entry with no record and nothing reconciled it. The controller dedups on the title path, so a repeat publish is a no-op for a record that exists and the heal for one that does not.
 
