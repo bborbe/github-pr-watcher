@@ -382,6 +382,31 @@ var _ = Describe("pkg.UnreviewedScanner", func() {
 			Expect(prs).To(Equal([]pkg.UnreviewedPR{{Repo: "bborbe/repo", Number: 42}}))
 		})
 
+		It(
+			"does not park when the PR-level total exceeds the file sum and every file is excluded",
+			func() {
+				// bborbe/trading-core-backtest-agent#7's shape: the PR-level additions
+				// exceed the file list's sum, so subtracting a per-file exclusion from
+				// the PR-level total leaves a residue no exclusion can remove.
+				searchOpenReturns(openPR(42, "alice", now.Add(-libtime.Hour)))
+				details := headDetails()
+				details.Additions = 300
+				details.ChangedFiles = 2
+				ghClient.GetPRDetailsReturns(details, nil)
+				matcher := new(mocks.ReviewIgnoreMatcher)
+				matcher.EmptyReturns(false)
+				matcher.MatchReturns(true)
+				ghClient.GetReviewIgnoreReturns(matcher, nil)
+				ghClient.ListPRFilesReturns([]pkg.PRFile{
+					{Filename: "vendor/a.go", Additions: 75},
+					{Filename: "vendor/b.go", Additions: 75},
+				}, nil)
+				oversizedScanner(100).Scan(ctx)
+				prs, _ := fakeMetrics.SetUnreviewedPRsArgsForCall(0)
+				Expect(prs).To(Equal([]pkg.UnreviewedPR{{Repo: "bborbe/repo", Number: 42}}))
+			},
+		)
+
 		It("does not consult .reviewignore for an under-limit PR", func() {
 			searchOpenReturns(openPR(42, "alice", now.Add(-libtime.Hour)))
 			details := headDetails()
