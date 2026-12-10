@@ -1048,7 +1048,7 @@ func (w *watcher) processLabeledPRs(
 			IsDraft:     pr.IsDraft,
 			Title:       pr.Title,
 			UpdatedAt:   pr.UpdatedAt,
-			RepoKey:     "github.com/" + pr.Owner + "/" + pr.Repo,
+			RepoKey:     pr.RepoKey(),
 		}) {
 			glog.V(3).Infof("labeled pass skipping pr=%s/%s#%d reason=filtered",
 				pr.Owner, pr.Repo, pr.Number)
@@ -1135,7 +1135,7 @@ func (w *watcher) processPR(
 			IsDraft:     pr.IsDraft,
 			Title:       pr.Title,
 			UpdatedAt:   pr.UpdatedAt,
-			RepoKey:     "github.com/" + pr.Owner + "/" + pr.Repo,
+			RepoKey:     pr.RepoKey(),
 		},
 	) {
 		glog.V(3).Infof("skipping pr=%s/%s#%d reason=filtered", pr.Owner, pr.Repo, pr.Number)
@@ -1185,7 +1185,7 @@ func (w *watcher) processPR(
 	// it — an APPROVE on something that can never merge, which is what
 	// bborbe/agent-pi#36 measured two seconds after the close.
 	if w.trySupersedeDepBump(ctx, pr, details) {
-		taskIDStr := DeriveTaskID(pr.Owner, pr.Repo, pr.Number, details.HeadSHA).String()
+		taskIDStr := DerivePRTaskID(pr, details.HeadSHA).String()
 		cursorState.HeadSHAs[taskIDStr] = details.HeadSHA
 		newHeadSHAs[taskIDStr] = details.HeadSHA
 		return prOutcome{updatedAt: pr.UpdatedAt, handled: true}
@@ -1223,7 +1223,7 @@ func (w *watcher) processPR(
 		return outcome
 	}
 
-	taskIDStr := DeriveTaskID(pr.Owner, pr.Repo, pr.Number, details.HeadSHA).String()
+	taskIDStr := DerivePRTaskID(pr, details.HeadSHA).String()
 
 	if _, exists := cursorState.HeadSHAs[taskIDStr]; exists {
 		// Same (PR, SHA) already spawned — no-op.
@@ -1414,7 +1414,7 @@ func (w *watcher) tryOverride(
 	if w.overrideLabel == "" || !slices.Contains(pr.Labels, w.overrideLabel) {
 		return false
 	}
-	overrideID := DeriveTaskIDOverride(pr.Owner, pr.Repo, pr.Number, details.HeadSHA).String()
+	overrideID := DerivePRTaskIDOverride(pr, details.HeadSHA).String()
 	if _, exists := cursorHeadSHAs[overrideID]; exists {
 		glog.V(3).Infof(
 			"override already emitted, skipping pr=%s/%s#%d sha=%s",
@@ -1457,7 +1457,7 @@ func (w *watcher) tryMechanicalOverride(
 	cursorHeadSHAs map[string]string,
 	newHeadSHAs map[string]string,
 ) overrideOutcome {
-	overrideID := DeriveTaskIDOverride(pr.Owner, pr.Repo, pr.Number, details.HeadSHA).String()
+	overrideID := DerivePRTaskIDOverride(pr, details.HeadSHA).String()
 	if _, exists := cursorHeadSHAs[overrideID]; exists {
 		glog.V(3).Infof(
 			"mechanical override already emitted, skipping pr=%s/%s#%d sha=%s",
@@ -1474,7 +1474,7 @@ func (w *watcher) tryMechanicalOverride(
 	// a review and an override for the same commit race, and the review could
 	// post CHANGES_REQUESTED after the approve. This is reachable through a
 	// transient label-write failure on an earlier poll.
-	if _, exists := cursorHeadSHAs[DeriveTaskID(pr.Owner, pr.Repo, pr.Number, details.HeadSHA).String()]; exists {
+	if _, exists := cursorHeadSHAs[DerivePRTaskID(pr, details.HeadSHA).String()]; exists {
 		glog.V(3).Infof(
 			"mechanical override skipped, review already emitted pr=%s/%s#%d sha=%s",
 			pr.Owner, pr.Repo, pr.Number, details.HeadSHA,
@@ -2213,7 +2213,7 @@ func BuildCreateCommand(
 		if !forced && oversized(details, exclusion, maxAdditions, maxChangedFiles) {
 			return task.CreateCommand{
 				Title: computePRTitle(
-					"github",
+					pr.Provider(),
 					pr.Owner,
 					pr.Repo,
 					pr.Number,
@@ -2233,7 +2233,7 @@ func BuildCreateCommand(
 		}
 		return task.CreateCommand{
 			Title: computePRTitle(
-				"github",
+				pr.Provider(),
 				pr.Owner,
 				pr.Repo,
 				pr.Number,
@@ -2256,7 +2256,7 @@ func BuildCreateCommand(
 	}
 	return task.CreateCommand{
 		Title: computePRTitle(
-			"github",
+			pr.Provider(),
 			pr.Owner,
 			pr.Repo,
 			pr.Number,
@@ -2306,7 +2306,7 @@ func BuildOverrideCommand(
 	return task.CreateCommand{
 		Title: computeTaskTitle(
 			"Override",
-			"github",
+			pr.Provider(),
 			pr.Owner,
 			pr.Repo,
 			pr.Number,
@@ -2371,7 +2371,7 @@ func (w *watcher) fetchPRDetails(
 }
 
 func buildTaskBody(pr PullRequest, exclusion Exclusion) string {
-	repoLink := fmt.Sprintf("https://github.com/%s/%s", pr.Owner, pr.Repo)
+	repoLink := pr.RepoURL()
 	return fmt.Sprintf(
 		"# PR Review: %s\n\n%s\n\n**Repo:** [%s/%s](%s)\n%s",
 		pr.Title,
@@ -2599,7 +2599,7 @@ func buildOverrideFrontmatter(
 }
 
 func buildOverrideBody(pr PullRequest) string {
-	repoLink := fmt.Sprintf("https://github.com/%s/%s", pr.Owner, pr.Repo)
+	repoLink := pr.RepoURL()
 	return fmt.Sprintf(
 		"# PR Override: %s\n\n%s\n\nA trusted author applied the override label. "+
 			"The agent will post an APPROVE at head SHA so the false-positive review no longer blocks merge.\n\n"+
@@ -2621,7 +2621,7 @@ const overrideReasonTrivialBotBump = "trivial-bot-bump"
 // deliberately never mentions the override label: no human applied it, so
 // reusing the label wording would misreport why the approve was posted.
 func buildMechanicalOverrideBody(pr PullRequest) string {
-	repoLink := fmt.Sprintf("https://github.com/%s/%s", pr.Owner, pr.Repo)
+	repoLink := pr.RepoURL()
 	return fmt.Sprintf(
 		"# PR Override: %s\n\n%s\n\nMechanical approve: this PR qualifies as a "+
 			"`trivial-bot-bump` — a bot dependency bump whose changed files are all "+

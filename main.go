@@ -15,12 +15,14 @@ import (
 	"strconv"
 	"time"
 
+	task "github.com/bborbe/agent/command/task"
 	"github.com/bborbe/cqrs/base"
 	"github.com/bborbe/errors"
 	"github.com/bborbe/github-pr-watcher/pkg"
 	"github.com/bborbe/github-pr-watcher/pkg/coalesce"
 	"github.com/bborbe/github-pr-watcher/pkg/factory"
 	"github.com/bborbe/github-pr-watcher/pkg/filter"
+	"github.com/bborbe/github-pr-watcher/pkg/forgejo"
 	"github.com/bborbe/github-pr-watcher/pkg/trust"
 	libhttp "github.com/bborbe/http"
 	libkafka "github.com/bborbe/kafka"
@@ -162,6 +164,14 @@ type application struct {
 	// autocompletes nor notifies it. Matching is case-insensitive and on the
 	// whole token.
 	MentionHandle string `required:"false" arg:"mention-handle" env:"MENTION_HANDLE" usage:"Handle a trusted author writes into a PR body or comment to ask for a review; the only thing that starts a review on a repo with .maintainer.yaml prReviewer.triggerMode: mention. Empty disables mention detection."                  default:"@ben-pr-review-agent"`
+
+	// Forgejo source. All three of FORGEJO_API_BASE_URL, FORGEJO_TOKEN and
+	// FORGEJO_REPOS must be set to poll Forgejo; with none of them set the
+	// watcher polls GitHub only, which is the pre-change behaviour.
+	ForgejoAPIBaseURL string `required:"false" arg:"forgejo-api-base-url" env:"FORGEJO_API_BASE_URL" usage:"Forgejo base URL (e.g. https://forgejo.seibert.tools). Set together with FORGEJO_TOKEN and FORGEJO_REPOS to poll Forgejo as well as GitHub; leave all three empty for GitHub only."`
+	ForgejoToken      string `required:"false" arg:"forgejo-token"         env:"FORGEJO_TOKEN"         usage:"Forgejo access token, sent as 'Authorization: token <token>'"                                                                                                                                                                                                                                     display:"length"`
+	ForgejoRepos      string `required:"false" arg:"forgejo-repos"         env:"FORGEJO_REPOS"         usage:"Comma-separated Forgejo repos to poll, as owner/repo"`
+	ForgejoCursorPath string `required:"false" arg:"forgejo-cursor-path"   env:"FORGEJO_CURSOR_PATH"   usage:"Cursor file for the Forgejo poll loop. Must differ from the GitHub cursor: each loop advances its own updated-at window"                                                                                                                                                                                    default:"/data/cursor-forgejo.json"`
 }
 
 // resolveAuth determines the GitHub auth mode from environment variables and returns
@@ -412,6 +422,10 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 
 	parkLedger := pkg.NewParkLedger(a.ParkLedgerPath)
 
+	// One publish recorder for both poll loops: it writes the retry guard's
+	// ledger, and the ledger is keyed by (PR, head SHA) regardless of source.
+	publishRecorder := pkg.NewPublishRecorder(db, retryGuard)
+
 	w := factory.CreateWatcher(
 		ghClient,
 		createSender,
@@ -438,12 +452,33 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 		a.TrivialAutoMerge,
 		pkg.ParseMechanicalOverrideAuthors(a.MechanicalOverrideAuthors),
 		unreviewedConfig,
-		pkg.NewPublishRecorder(db, retryGuard),
+		publishRecorder,
 		overrideLedger,
 		currentDateTime,
 		coalescer,
 		factory.CreateEscalator(ctx, syncProducer, a.TopicPrefix),
 	)
+
+	// Forgejo source: a second poll loop over a Forgejo client, sharing this
+	// loop's publisher, filters and trust gate. Off unless the three FORGEJO_*
+	// values are set — see buildForgejoWatcher.
+	forgejoWatcher, err := a.buildForgejoWatcher(ctx, forgejoDeps{
+		createSender:       createSender,
+		completeSender:     completeSender,
+		redriveLedger:      redriveLedger,
+		startTime:          startTime,
+		taskCreationFilter: taskCreationFilter,
+		sideEffectFilter:   sideEffectFilter,
+		metrics:            metrics,
+		dispatchLedger:     dispatchLedger,
+		trustDecision:      trustDecision,
+		publishRecorder:    publishRecorder,
+		overrideLedger:     overrideLedger,
+		currentDateTime:    currentDateTime,
+	})
+	if err != nil {
+		return err
+	}
 
 	// Webhook receiver reuses the same sender: every signature-verified
 	// pull_request delivery publishes a TriggerPRReviewCommand, so the in-pod
@@ -519,14 +554,110 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 
 	pollOnce := a.pollOnce(w)
 
-	// Order: poll → HTTP → command consumer → retry-guard outcome consumer
-	// (spec 066 AC 9: four run.Funcs).
-	return run.CancelOnFirstFinish(ctx,
+	runFuncs := []run.Func{
 		a.runPollLoop(pollOnce, pollInterval),
 		a.createHTTPServer(pollOnce),
 		commandConsumer,
 		retryGuardOutcomeConsumer,
+	}
+	// The Forgejo poll loop runs beside the GitHub one, each on its own cursor.
+	if forgejoWatcher != nil {
+		runFuncs = append(runFuncs, a.runPollLoop(a.pollOnce(forgejoWatcher), pollInterval))
+	}
+
+	// Order: poll → HTTP → command consumer → retry-guard outcome consumer
+	// (spec 066 AC 9: four run.Funcs), plus the Forgejo poll loop when enabled.
+	return run.CancelOnFirstFinish(ctx, runFuncs...)
+}
+
+// forgejoDeps are the process-wide dependencies the Forgejo poll loop shares
+// with the GitHub one. They are grouped in a struct rather than passed
+// positionally because every field is an instance the GitHub loop already
+// holds: both sources publish through one pipeline, and a positional signature
+// this long is unreadable at the call site.
+type forgejoDeps struct {
+	createSender       task.CreateCommandSender
+	completeSender     task.CompleteCommandSender
+	redriveLedger      pkg.RedriveLedger
+	startTime          libtime.DateTime
+	taskCreationFilter filter.TaskCreationFilter
+	sideEffectFilter   filter.TaskCreationFilter
+	metrics            pkg.Metrics
+	dispatchLedger     pkg.DispatchLedger
+	trustDecision      trust.Trust
+	publishRecorder    pkg.PublishRecorder
+	overrideLedger     pkg.OverrideLedger
+	currentDateTime    libtime.CurrentDateTimeGetter
+}
+
+// buildForgejoWatcher returns the Forgejo poll loop's watcher, or nil when
+// FORGEJO_API_BASE_URL, FORGEJO_TOKEN and FORGEJO_REPOS are all unset.
+//
+// It builds the same watcher, publisher, filter chain and trust gate the GitHub
+// loop uses, over a Forgejo client instead of the GitHub one. It is deliberately
+// wired without the GitHub-only side effects — no override label, no auto-merge
+// label, no mechanical-override authors, no escalator (every escalation class is
+// an auto-merge refusal) and no unreviewed scan (its gauges are one GitHub-wide
+// set, so a second scanner would replace them every cycle). What remains is
+// exactly the review-task publish this source exists for.
+func (a *application) buildForgejoWatcher(
+	ctx context.Context,
+	deps forgejoDeps,
+) (pkg.Watcher, error) {
+	cfg, enabled, err := forgejo.ParseConfig(
+		ctx,
+		a.ForgejoAPIBaseURL,
+		a.ForgejoToken,
+		a.ForgejoRepos,
 	)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "parse forgejo config")
+	}
+	if !enabled {
+		return nil, nil
+	}
+	client, err := forgejo.NewClient(ctx, cfg)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "create forgejo client")
+	}
+	glog.V(2).Infof(
+		"forgejo polling enabled base=%s repos=%d cursor=%s",
+		cfg.BaseURL,
+		len(cfg.Repos),
+		a.ForgejoCursorPath,
+	)
+	return factory.CreateWatcher(
+		client,
+		deps.createSender,
+		deps.completeSender,
+		deps.redriveLedger,
+		a.ForgejoCursorPath,
+		deps.startTime,
+		"", // the Forgejo client polls FORGEJO_REPOS; it has no user/org scope
+		deps.taskCreationFilter,
+		deps.sideEffectFilter,
+		a.Stage,
+		factory.CreateForgejoMetrics(deps.metrics),
+		deps.dispatchLedger,
+		nil, // park ledger: the unreviewed scan is off for Forgejo
+		deps.trustDecision,
+		a.MaxSlugLen,
+		a.MaxTitleLen,
+		a.TaskSuffix,
+		a.TargetVault,
+		a.MaxAdditions,
+		a.MaxChangedFiles,
+		"",    // override label: a GitHub label mechanism
+		"",    // auto-merge label: a GitHub-native mechanism
+		false, // trivial auto-merge: GitHub-only
+		nil,   // mechanical override authors: GitHub-only
+		pkg.UnreviewedConfig{},
+		deps.publishRecorder,
+		deps.overrideLedger,
+		deps.currentDateTime,
+		coalesce.NewPassthrough(),
+		nil,
+	), nil
 }
 
 func (a *application) pollOnce(w pkg.Watcher) run.Func {
