@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.33.0
 
 - feat: poll Forgejo (Gitea-compatible) repositories beside GitHub. Setting `FORGEJO_API_BASE_URL`, `FORGEJO_TOKEN` and `FORGEJO_REPOS` (comma-separated `owner/repo`) starts a second poll loop over a Forgejo client that implements the same client interface, so the filter chain, the trust gate and the publisher run unchanged. Each task it emits carries a `https://{host}/{owner}/{repo}/pulls/{n}` URL, which `prurl` routes to `PlatformForgejo` so the review agent posts through its Forgejo poster; the title's provider segment becomes `forgejo` and the task identifier is host-qualified, so a mirrored repo's Forgejo PR cannot dedupe against its GitHub sibling. The Forgejo loop runs without the GitHub-only side effects (override label, auto-merge label, mechanical override, unreviewed scan, rate-limit gauge), and with none of the three variables set Forgejo polling is off and the GitHub behaviour is unchanged.
 
