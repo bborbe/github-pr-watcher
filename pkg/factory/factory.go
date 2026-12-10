@@ -186,6 +186,28 @@ func CreateWatcher(
 	)
 }
 
+// CreateForgejoMetrics returns the shared Metrics with the GitHub rate-limit
+// gauge suppressed.
+//
+// The gauge reports the GitHub App token's remaining quota, and the alert built
+// on it fires when it approaches zero. The Forgejo client has no quota to
+// report and answers zero, so a Forgejo poll cycle writing the gauge would read
+// as exhaustion on every cycle and fire that alert permanently. Every other
+// metric is shared unchanged — a counter labelled by result or command is
+// additive, and the Forgejo source's publishes belong in the same series.
+func CreateForgejoMetrics(metrics pkg.Metrics) pkg.Metrics {
+	return forgejoMetrics{Metrics: metrics}
+}
+
+// forgejoMetrics overrides the one GitHub-specific gauge; the embedded
+// interface supplies every other method.
+type forgejoMetrics struct {
+	pkg.Metrics
+}
+
+// SetRateLimitRemaining is a no-op: the gauge belongs to the GitHub token.
+func (forgejoMetrics) SetRateLimitRemaining(int) {}
+
 // CreateTriggerPRReviewCommandSender constructs a typed trigger-PR-review
 // command sender backed by a Kafka sync producer. This is the HTTP-side
 // sender: the /trigger handler publishes TriggerPRReviewCommand messages

@@ -61,6 +61,10 @@ type PullRequest struct {
 	// Labels holds the PR's label names (e.g. `override-review`). Populated
 	// from the Search API's issue labels.
 	Labels []string
+	// Host is the forge host the PR lives on, e.g. "forgejo.seibert.tools".
+	// Empty means github.com — every GitHub code path leaves it unset, so the
+	// GitHub behaviour is unchanged. See ForgeHost, RepoKey and Provider.
+	Host string
 }
 
 // SearchResult is the result of a single paginated search call.

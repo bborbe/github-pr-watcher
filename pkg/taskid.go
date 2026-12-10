@@ -53,3 +53,30 @@ func DeriveTaskIDForce(owner, repo string, number int, sha, nonce string) uuid.U
 	key := fmt.Sprintf("%s/%s#%d@%s!%s", owner, repo, number, sha, nonce)
 	return uuid.NewSHA1(prWatcherNamespace, []byte(key))
 }
+
+// DerivePRTaskID returns the deterministic task identifier for pr at sha,
+// qualified by the forge host the PR lives on.
+//
+// A GitHub PR keeps the shipped key shape (`owner/repo#n@sha`) byte-for-byte,
+// so every identifier already in a cursor or a vault keeps resolving. A PR on
+// any other forge gets the host as a prefix, so a mirrored repo's Forgejo PR of
+// the same number at the same commit — Forgejo mirrors carry identical SHAs —
+// cannot dedupe against its GitHub sibling.
+func DerivePRTaskID(pr PullRequest, sha string) uuid.UUID {
+	if pr.ForgeHost() == DefaultForgeHost {
+		return DeriveTaskID(pr.Owner, pr.Repo, pr.Number, sha)
+	}
+	key := fmt.Sprintf("%s/%s/%s#%d@%s", pr.ForgeHost(), pr.Owner, pr.Repo, pr.Number, sha)
+	return uuid.NewSHA1(prWatcherNamespace, []byte(key))
+}
+
+// DerivePRTaskIDOverride is DerivePRTaskID for the override task, carrying the
+// same `#override` segment DeriveTaskIDOverride uses so the two task kinds never
+// dedupe against each other. A GitHub PR keeps the shipped key shape.
+func DerivePRTaskIDOverride(pr PullRequest, sha string) uuid.UUID {
+	if pr.ForgeHost() == DefaultForgeHost {
+		return DeriveTaskIDOverride(pr.Owner, pr.Repo, pr.Number, sha)
+	}
+	key := fmt.Sprintf("%s/%s/%s#%d@%s#override", pr.ForgeHost(), pr.Owner, pr.Repo, pr.Number, sha)
+	return uuid.NewSHA1(prWatcherNamespace, []byte(key))
+}
