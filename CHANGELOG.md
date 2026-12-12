@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.33.1
 
 - fix: a publish that parks an oversized PR at `human_review` no longer writes the retry guard's in-flight record. The park spawns no reviewer pod, so nothing is in flight — yet the record made every forced re-review return `retry guard: suppressed in-flight run` instead of dispatching, which is the only remedy the park body offers. The suppression never expired either: the park-heal path republishes the record every scan, refreshing it each cycle. `ParksAtHumanReview` now carries the park decision for both record sites (the publisher and the trigger executor), and the park body no longer tells the operator to wait an hour or restart the watcher.
 
