@@ -186,8 +186,7 @@ func runTriggerPRReview(
 	if err := checkRetryGuard(ctx, tx, retryGuard, cmd, guardPR); err != nil {
 		return nil, nil, err
 	}
-	// Derive the identifier only after the guard let this trigger through: a
-	// suppressed duplicate publishes nothing and so derives nothing.
+	// Derive the identifier only after the guard let this trigger through.
 	taskIDStr := deriveTaskID(prInfo, cmd, details.HeadSHA, currentDateTime)
 	// A forced re-review bypasses the park regardless, but the exclusion is
 	// still computed here: it feeds the `.reviewignore` audit line on the task
@@ -195,14 +194,15 @@ func runTriggerPRReview(
 	exclusion := pkg.ReviewIgnoreExclusion(
 		ctx, ghClient, prInfo.Owner, prInfo.Repo, prInfo.Number, cmd.URL,
 	)
-	if err := publishCreateCommand(
+	parked, err := publishCreateCommand(
 		ctx, prInfo, cmd, details, trustResult, createSender, taskIDStr,
 		stage, maxSlugLen, maxTitleLen, taskSuffix, targetVault,
 		maxAdditions, maxChangedFiles, metrics, exclusion,
-	); err != nil {
+	)
+	if err != nil {
 		return nil, nil, err
 	}
-	recordRetryGuard(ctx, tx, retryGuard, guardPR, taskIDStr)
+	recordRetryGuard(ctx, tx, retryGuard, guardPR, taskIDStr, parked)
 	return nil, nil, nil
 }
 
@@ -405,13 +405,21 @@ func checkRetryGuard(
 // retry duplicate the review already running. A record failure is logged, never
 // returned: the create command was already sent, and surfacing an error would
 // make the framework redeliver it.
+//
+// A parked publish records nothing: it spawns no reviewer pod, so nothing is in
+// flight, and the record would suppress the forced re-review the park body
+// recommends.
 func recordRetryGuard(
 	ctx context.Context,
 	tx libkv.Tx,
 	retryGuard pkg.RetryGuard,
 	guardPR pkg.RetryGuardPR,
 	taskIDStr string,
+	parked bool,
 ) {
+	if parked {
+		return
+	}
 	if err := retryGuard.Record(ctx, tx, guardPR, taskIDStr); err != nil {
 		glog.Warningf(
 			"retry guard: record publish failed pr=%s/%s#%d sha=%s task_id=%s err=%v",
@@ -574,8 +582,10 @@ func deriveTaskID(
 }
 
 // publishCreateCommand builds the downstream CreateTaskCommand and
-// publishes it via createSender. Returns a wrapped error on transient Kafka
-// send failure and nil on success.
+// publishes it via createSender. It reports whether the publish parked the PR
+// at human_review — no reviewer pod will run — so the caller can skip the
+// in-flight record a parked publish does not owe. Returns a wrapped error on
+// transient Kafka send failure and nil on success.
 func publishCreateCommand(
 	ctx context.Context,
 	prInfo *prurl.PRInfo,
@@ -593,7 +603,7 @@ func publishCreateCommand(
 	maxChangedFiles int,
 	metrics pkg.Metrics,
 	exclusion pkg.Exclusion,
-) error {
+) (bool, error) {
 	pr := pkg.PullRequest{
 		Number:      prInfo.Number,
 		Owner:       prInfo.Owner,
@@ -615,7 +625,7 @@ func publishCreateCommand(
 		// than logging here too (no-log-and-return-error). Downstream is
 		// idempotent via derived task_id.
 		metrics.IncPRPublished("kafka_error")
-		return errors.Wrapf(
+		return false, errors.Wrapf(
 			ctx, err, "send create task command for %s", cmd.URL,
 		)
 	}
@@ -624,5 +634,8 @@ func publishCreateCommand(
 		"trigger executor: published task_id=%s pr=%s/%s#%d sha=%s force=%v",
 		taskIDStr, prInfo.Owner, prInfo.Repo, prInfo.Number, details.HeadSHA, cmd.Force,
 	)
-	return nil
+	return pkg.ParksAtHumanReview(
+		details, exclusion, maxAdditions, maxChangedFiles,
+		trustResult.Success(), cmd.Force,
+	), nil
 }
