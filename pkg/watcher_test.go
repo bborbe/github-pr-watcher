@@ -21,6 +21,7 @@ import (
 	"github.com/bborbe/github-pr-watcher/pkg/filter"
 	"github.com/bborbe/github-pr-watcher/pkg/reviewignore"
 	"github.com/bborbe/github-pr-watcher/pkg/trust"
+	libkv "github.com/bborbe/kv"
 	libtime "github.com/bborbe/time"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -3637,6 +3638,112 @@ var _ = Describe("TaskPublisher.PublishRedrive", func() {
 	})
 })
 
+// The parked publish writes no retry-guard record: it spawns no reviewer pod,
+// so nothing is in flight, and recording one suppressed the forced re-review
+// the park body itself recommends. Both directions are asserted through the
+// real publish path, so a broken wiring in either call site fails here.
+var _ = Describe("TaskPublisher parked publish vs the retry guard", func() {
+	var (
+		ctx          context.Context
+		createSender *taskmocks.TaskCreateCommandSender
+		ghClient     *mocks.GitHubClient
+		fakeMetrics  *mocks.Metrics
+		db           libkv.DB
+		guard        pkg.RetryGuard
+		pr           pkg.PullRequest
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		createSender = new(taskmocks.TaskCreateCommandSender)
+		ghClient = new(mocks.GitHubClient)
+		fakeMetrics = new(mocks.Metrics)
+		db = pkg.NewMemDB()
+		guard = pkg.NewRetryGuard(
+			ghClient, fakeMetrics, []string{"octopus-pr-reviewer"}, libtime.NewCurrentDateTime(),
+		)
+		createSender.SendCommandReturns(nil)
+		pr = pkg.PullRequest{
+			Number:      42,
+			Owner:       "bborbe",
+			Repo:        "repo",
+			Title:       "feat: new feature",
+			HTMLURL:     "https://github.com/bborbe/repo/pull/42",
+			AuthorLogin: "alice",
+			UpdatedAt:   libtime.DateTime(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)),
+		}
+	})
+
+	publisher := func() pkg.TaskPublisher {
+		return pkg.NewTaskPublisher(
+			createSender,
+			trust.NewAuthorAllowlist([]string{"alice"}),
+			fakeMetrics,
+			pkg.TaskConfig{
+				Stage:           "dev",
+				MaxSlugLen:      pkg.DefaultMaxSlugLen,
+				MaxTitleLen:     pkg.DefaultMaxTitleLen,
+				MaxAdditions:    500,
+				MaxChangedFiles: 100,
+			},
+			ghClient,
+			pkg.WithPublishRecorder(pkg.NewPublishRecorder(db, guard)),
+		)
+	}
+
+	check := func() pkg.RetryGuardDecision {
+		var decision pkg.RetryGuardDecision
+		// Check never writes, so the transaction's own error is the guard's
+		// skip verdict and is not what this assertion is about.
+		_ = db.Update(ctx, func(ctx context.Context, tx libkv.Tx) error {
+			var err error
+			decision, err = guard.Check(ctx, tx, pkg.RetryGuardPR{
+				Owner: "bborbe", Repo: "repo", Number: 42, HeadSHA: "abc123",
+			})
+			return err
+		})
+		return decision
+	}
+
+	It("lets a forced re-review through when the publish parked the PR", func() {
+		details := pkg.PRDetails{
+			HeadSHA:      "abc123",
+			CloneURL:     "https://github.com/bborbe/repo.git",
+			BaseRef:      "master",
+			Additions:    600,
+			ChangedFiles: 8,
+		}
+		taskID := pkg.DeriveTaskID("bborbe", "repo", 42, "abc123").String()
+
+		Expect(publisher().PublishCreate(ctx, pr, taskID, details)).To(BeTrue())
+		_, cmd := createSender.SendCommandArgsForCall(0)
+		Expect(cmd.Frontmatter["phase"]).To(Equal("human_review"),
+			"the fixture must exercise the parked branch, not a normal review")
+
+		Expect(check().Action).To(Equal(pkg.RetryGuardActionCreate),
+			"a parked publish spawns no pod, so it must not suppress a forced re-review")
+	})
+
+	It("still suppresses a forced re-review while a real review is in flight", func() {
+		details := pkg.PRDetails{
+			HeadSHA:      "abc123",
+			CloneURL:     "https://github.com/bborbe/repo.git",
+			BaseRef:      "master",
+			Additions:    10,
+			ChangedFiles: 2,
+		}
+		taskID := pkg.DeriveTaskID("bborbe", "repo", 42, "abc123").String()
+
+		Expect(publisher().PublishCreate(ctx, pr, taskID, details)).To(BeTrue())
+		_, cmd := createSender.SendCommandArgsForCall(0)
+		Expect(cmd.Frontmatter["phase"]).NotTo(Equal("human_review"),
+			"the fixture must exercise the normal review branch")
+
+		Expect(check().Action).To(Equal(pkg.RetryGuardActionSkip),
+			"the guard's original purpose: a review already published suppresses a duplicate")
+	})
+})
+
 // recordingRecorder counts RecordPublish calls so the ledger half of the
 // PublishRedrive contract is asserted rather than assumed.
 type recordingRecorder struct {
@@ -3872,11 +3979,14 @@ var _ = Describe("BuildCreateCommand oversized PR park", func() {
 		)
 		Expect(cmd.Body).To(ContainSubstring("/trigger?url="))
 		Expect(cmd.Body).To(ContainSubstring("force=true"))
-		// A forced run is suppressed by the retry guard for an hour after the
-		// parked publish, so the body must not present it as immediately
-		// effective: it names the wait and the restart that clears the ledger.
-		Expect(cmd.Body).To(ContainSubstring("suppressed for up to an hour"))
-		Expect(cmd.Body).To(ContainSubstring("restart the watcher"))
+		// A parked publish records nothing as in flight, so the forced run the
+		// body recommends is not suppressed. The old body told the operator to
+		// wait an hour or restart the watcher — that workaround is the defect
+		// this fix removes, and must not come back.
+		Expect(cmd.Body).NotTo(ContainSubstring("suppressed for up to an hour"))
+		Expect(cmd.Body).NotTo(ContainSubstring("restart the watcher"))
+		Expect(cmd.Body).NotTo(ContainSubstring("Wait out that hour"))
+		Expect(cmd.Body).To(ContainSubstring("not suppressed"))
 		Expect(cmd.Body).NotTo(ContainSubstring("edit the frontmatter:"))
 		// The URL is present exactly once, as a standalone line: the remedy
 		// points at that line instead of repeating the URL.

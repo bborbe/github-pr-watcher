@@ -413,8 +413,14 @@ func (p *taskPublisher) publishReview(
 	// separately from normal reviews — matches BuildCreateCommand's decision
 	// (only an unforced publish parks). The parked count is how the crash fix
 	// proves itself live.
-	parked := !mode.forced && trustResult.Success() &&
-		oversized(details, exclusion, p.cfg.MaxAdditions, p.cfg.MaxChangedFiles)
+	parked := ParksAtHumanReview(
+		details,
+		exclusion,
+		p.cfg.MaxAdditions,
+		p.cfg.MaxChangedFiles,
+		trustResult.Success(),
+		mode.forced,
+	)
 	if parked {
 		p.metrics.IncPRPublished("parked")
 	} else {
@@ -425,7 +431,11 @@ func (p *taskPublisher) publishReview(
 		pr.Owner, pr.Repo, pr.Number, details.HeadSHA, taskIDStr,
 		trustResult.Success(), parked, mode.forced)
 	p.tracker.Record()
-	if mode.record {
+	// A parked publish spawns no reviewer pod, so nothing is in flight for it.
+	// Recording one made the guard suppress the very forced re-review the park
+	// body recommends — for as long as the poll kept republishing the park,
+	// because every republish refreshed the record.
+	if mode.record && !parked {
 		p.recordPublished(ctx, pr, taskIDStr, details)
 	}
 	return true
@@ -435,6 +445,10 @@ func (p *taskPublisher) publishReview(
 // this publisher just sent. Without it the ledger would only ever hold forced
 // publishes, so a forced retry after a poll-path publish would find no record
 // and duplicate the review that is already running.
+//
+// Only a publish that hands the PR to a reviewer pod records: a parked publish
+// spawns none, so recording it would suppress a forced re-review while nothing
+// is in flight.
 func (p *taskPublisher) recordPublished(
 	ctx context.Context,
 	pr PullRequest,
@@ -2470,6 +2484,22 @@ func ComputeExclusion(files []PRFile, matcher reviewignore.Matcher) Exclusion {
 	return e
 }
 
+// ParksAtHumanReview reports whether a publish parks the PR at
+// phase human_review instead of creating a review task a reviewer pod claims.
+// It mirrors BuildCreateCommand's decision exactly — the park needs a trusted
+// author, an unforced publish and an oversized reviewable diff — and exists so
+// every caller that records an in-flight review can tell a parked publish
+// (which spawns no pod) from a real one.
+func ParksAtHumanReview(
+	details PRDetails,
+	exclusion Exclusion,
+	maxAdditions, maxChangedFiles int,
+	trustSuccess, forced bool,
+) bool {
+	return !forced && trustSuccess &&
+		oversized(details, exclusion, maxAdditions, maxChangedFiles)
+}
+
 // oversized reports whether a PR's REVIEWABLE diff exceeds the park
 // thresholds. Reviewable means net of exclusion: whatever a repo's
 // `.reviewignore` matched is subtracted first, so non-reviewable content
@@ -2547,7 +2577,7 @@ func buildParkedBody(
 		)
 	}
 	return fmt.Sprintf(
-		"## Oversized PR — parked for human review\n\n%s\n\nThis PR has %s, which exceeds the auto-reviewer's context budget. Spawning a review pod would overflow its context window (`claude CLI failed: Prompt is too long`) and die before posting a verdict.\n%s\nTo review anyway, request a forced re-review on github-pr-watcher: `/trigger?url=<the PR URL at the top of this record>&force=true` (the endpoint needs no token). The forced run skips only the oversized park and composes a fresh, reviewable record — but it is suppressed for up to an hour after this record was composed: the parked publish counts as an in-flight review and this SHA carries no verdict, so the retry guard skips the forced run after the endpoint has already answered 202, and no record appears. Wait out that hour, or restart the watcher (the retry-guard ledger is in memory, and a restart clears it), then retry.\n\nTo dismiss, set `status: aborted`.\n",
+		"## Oversized PR — parked for human review\n\n%s\n\nThis PR has %s, which exceeds the auto-reviewer's context budget. Spawning a review pod would overflow its context window (`claude CLI failed: Prompt is too long`) and die before posting a verdict.\n%s\nTo review anyway, request a forced re-review on github-pr-watcher: `/trigger?url=<the PR URL at the top of this record>&force=true` (the endpoint needs no token). The forced run skips only the oversized park and composes a fresh, reviewable record; a parked publish records nothing as in flight, so the forced run is not suppressed.\n\nTo dismiss, set `status: aborted`.\n",
 		pr.HTMLURL,
 		strings.Join(reasons, " and "),
 		buildExclusionNote(exclusion),

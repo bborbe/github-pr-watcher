@@ -265,6 +265,69 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 				"the forced retry must not duplicate the unforced publish")
 		})
 
+		// A parked publish spawns no reviewer pod, so it must not write an
+		// in-flight record: otherwise the forced re-review the park body
+		// recommends is suppressed by the very publish that parked it.
+		It(
+			"AC1d: a parked unforced publish leaves the ledger empty, so the forced re-review dispatches",
+			func() {
+				ghClient.GetPRDetailsReturns(pkg.PRDetails{
+					HeadSHA:      "abc123",
+					CloneURL:     "https://github.com/bborbe/repo.git",
+					BaseRef:      "main",
+					AuthorLogin:  "bborbe",
+					Title:        "Feature: add support",
+					Additions:    600,
+					ChangedFiles: 8,
+				}, nil)
+				// The prod deployment's park thresholds, so the publish parks.
+				runTriggerWithThresholds := func(cmd command.TriggerPRReviewCommand) error {
+					return db.Update(ctx, func(ctx context.Context, tx libkv.Tx) error {
+						_, _, err := command.RunTriggerPRReview(
+							ctx,
+							tx,
+							newCommandObject(cmd),
+							ghClient,
+							createSender,
+							taskCreationFilter,
+							taskCreationFilter,
+							trustDecision,
+							nil,
+							"dev",
+							80,
+							200,
+							"",
+							"",
+							500,
+							100,
+							metrics,
+							guard,
+							nil,
+							nil,
+							currentDateTime,
+						)
+						return err
+					})
+				}
+
+				Expect(runTriggerWithThresholds(command.TriggerPRReviewCommand{URL: validPRURL})).
+					To(Succeed())
+				Expect(createSender.SendCommandCallCount()).To(Equal(1))
+				_, parked := createSender.SendCommandArgsForCall(0)
+				Expect(parked.Frontmatter["phase"]).To(Equal("human_review"),
+					"the fixture must exercise the park branch, not a normal review")
+
+				before := inflightSkipped()
+				Expect(runTriggerWithThresholds(
+					command.TriggerPRReviewCommand{URL: validPRURL, Force: true},
+				)).To(Succeed(), "the forced re-review must dispatch, not be suppressed")
+				Expect(createSender.SendCommandCallCount()).To(Equal(2),
+					"a parked publish must not suppress the forced re-review")
+				Expect(inflightSkipped()-before).To(Equal(0),
+					"no suppression may be recorded for a parked PR")
+			},
+		)
+
 		// The defect this covers: the operator retries the review the POLL path
 		// published, which never passes through the command executor. A ledger
 		// holding only forced publishes finds no record and publishes a second
