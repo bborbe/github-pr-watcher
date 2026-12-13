@@ -142,6 +142,7 @@ type application struct {
 	MaxChangedFiles           int              `required:"false" arg:"max-changed-files"           env:"MAX_CHANGED_FILES"           usage:"Park PRs touching more files than this at human_review instead of spawning a review pod; 0 disables"`
 	TaskSuffix                string           `required:"false" arg:"task-suffix"                 env:"TASK_SUFFIX"                 usage:"Optional suffix appended to PR task filenames as ' - suffix'; empty = no suffix. Use distinct values per stage to prevent task-file collisions when both watchers poll the same repo into the same vault."`
 	TargetVault               string           `required:"false" arg:"target-vault"                env:"TARGET_VAULT"                usage:"Vault slug stamped on every CreateTaskCommand (matched verbatim against the controller's VAULT_NAME). Empty leaves it unset so the controller's legacy default-vault fallback applies — set this when the target vault is not the controller's legacy default (e.g. 'agent')."`
+	HumanReviewOwner          string           `required:"false" arg:"human-review-owner"          env:"HUMAN_REVIEW_OWNER"          usage:"GitHub login stamped as the assignee on every record parked at human_review (oversized PR, untrusted author). Empty leaves the assignee unset — the pre-change behaviour. Must also appear in the consuming controller's HUMAN_ASSIGNEES or its chokepoint clears it."`
 	OverrideLabel             string           `required:"false" arg:"override-label"              env:"OVERRIDE_REVIEW_LABEL"       usage:"PR label that triggers a pr-override task for trusted authors (bot posts APPROVE at head SHA so a false-positive review no longer blocks merge). Empty disables the override path."                                                                                                                                    default:"override-review"`
 	AutoMergeLabel            string           `required:"false" arg:"auto-merge-label"            env:"AUTO_MERGE_LABEL"            usage:"PR label that opts the PR into GitHub-native auto-merge for trusted authors (watcher arms EnableAutoMerge; GitHub merges once checks + required reviews are green). Empty disables the auto-merge path. Requires the watcher GitHub App to hold Pull requests: Write."                                                 default:"auto-merge"`
 	TrivialAutoMerge          bool             `required:"false" arg:"trivial-auto-merge"          env:"TRIVIAL_AUTO_MERGE"          usage:"Automatically apply the auto-merge label to mechanically trivial PRs (go.mod / Dockerfile / CHANGELOG / workflow bumps) on repos opted in via .maintainer.yaml autoMerge.trivial. Stage-1 allow-list; the LLM stage-2 fallback is a follow-up. Off by default; the per-repo .maintainer.yaml flag is the kill switch."`
@@ -169,9 +170,9 @@ type application struct {
 	// FORGEJO_REPOS must be set to poll Forgejo; with none of them set the
 	// watcher polls GitHub only, which is the pre-change behaviour.
 	ForgejoAPIBaseURL string `required:"false" arg:"forgejo-api-base-url" env:"FORGEJO_API_BASE_URL" usage:"Forgejo base URL (e.g. https://forgejo.seibert.tools). Set together with FORGEJO_TOKEN and FORGEJO_REPOS to poll Forgejo as well as GitHub; leave all three empty for GitHub only."`
-	ForgejoToken      string `required:"false" arg:"forgejo-token"         env:"FORGEJO_TOKEN"         usage:"Forgejo access token, sent as 'Authorization: token <token>'"                                                                                                                                                                                                                                     display:"length"`
-	ForgejoRepos      string `required:"false" arg:"forgejo-repos"         env:"FORGEJO_REPOS"         usage:"Comma-separated Forgejo repos to poll, as owner/repo"`
-	ForgejoCursorPath string `required:"false" arg:"forgejo-cursor-path"   env:"FORGEJO_CURSOR_PATH"   usage:"Cursor file for the Forgejo poll loop. Must differ from the GitHub cursor: each loop advances its own updated-at window"                                                                                                                                                                                    default:"/data/cursor-forgejo.json"`
+	ForgejoToken      string `required:"false" arg:"forgejo-token"        env:"FORGEJO_TOKEN"        usage:"Forgejo access token, sent as 'Authorization: token <token>'"                                                                                                                       display:"length"`
+	ForgejoRepos      string `required:"false" arg:"forgejo-repos"        env:"FORGEJO_REPOS"        usage:"Comma-separated Forgejo repos to poll, as owner/repo"`
+	ForgejoCursorPath string `required:"false" arg:"forgejo-cursor-path"  env:"FORGEJO_CURSOR_PATH"  usage:"Cursor file for the Forgejo poll loop. Must differ from the GitHub cursor: each loop advances its own updated-at window"                                                                             default:"/data/cursor-forgejo.json"`
 }
 
 // resolveAuth determines the GitHub auth mode from environment variables and returns
@@ -445,6 +446,7 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 		a.MaxTitleLen,
 		a.TaskSuffix,
 		a.TargetVault,
+		a.HumanReviewOwner,
 		a.MaxAdditions,
 		a.MaxChangedFiles,
 		a.OverrideLabel,
@@ -645,6 +647,7 @@ func (a *application) buildForgejoWatcher(
 		a.MaxTitleLen,
 		a.TaskSuffix,
 		a.TargetVault,
+		a.HumanReviewOwner,
 		a.MaxAdditions,
 		a.MaxChangedFiles,
 		"",    // override label: a GitHub label mechanism

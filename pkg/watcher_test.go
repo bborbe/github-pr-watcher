@@ -3742,6 +3742,57 @@ var _ = Describe("TaskPublisher parked publish vs the retry guard", func() {
 		Expect(check().Action).To(Equal(pkg.RetryGuardActionSkip),
 			"the guard's original purpose: a review already published suppresses a duplicate")
 	})
+
+	It("stamps the configured human owner on a parked record", func() {
+		details := pkg.PRDetails{
+			HeadSHA:      "abc123",
+			CloneURL:     "https://github.com/bborbe/repo.git",
+			BaseRef:      "master",
+			Additions:    600,
+			ChangedFiles: 8,
+		}
+		taskID := pkg.DeriveTaskID("bborbe", "repo", 42, "abc123").String()
+		ownedPublisher := pkg.NewTaskPublisher(
+			createSender,
+			trust.NewAuthorAllowlist([]string{"alice"}),
+			fakeMetrics,
+			pkg.TaskConfig{
+				Stage:            "dev",
+				MaxSlugLen:       pkg.DefaultMaxSlugLen,
+				MaxTitleLen:      pkg.DefaultMaxTitleLen,
+				MaxAdditions:     500,
+				MaxChangedFiles:  100,
+				HumanReviewOwner: "bborbe",
+			},
+			ghClient,
+			pkg.WithPublishRecorder(pkg.NewPublishRecorder(db, guard)),
+		)
+
+		Expect(ownedPublisher.PublishCreate(ctx, pr, taskID, details)).To(BeTrue())
+		_, cmd := createSender.SendCommandArgsForCall(0)
+		Expect(cmd.Frontmatter["phase"]).To(Equal("human_review"),
+			"the fixture must exercise the parked branch, not a normal review")
+		Expect(cmd.Frontmatter["assignee"]).To(Equal("bborbe"),
+			"a parked record must carry its owner, or no queue holds it and nobody is told")
+	})
+
+	It("leaves assignee unset on a parked record when no owner is configured", func() {
+		details := pkg.PRDetails{
+			HeadSHA:      "abc123",
+			CloneURL:     "https://github.com/bborbe/repo.git",
+			BaseRef:      "master",
+			Additions:    600,
+			ChangedFiles: 8,
+		}
+		taskID := pkg.DeriveTaskID("bborbe", "repo", 42, "abc123").String()
+
+		Expect(publisher().PublishCreate(ctx, pr, taskID, details)).To(BeTrue())
+		_, cmd := createSender.SendCommandArgsForCall(0)
+		Expect(cmd.Frontmatter["phase"]).To(Equal("human_review"),
+			"the fixture must exercise the parked branch, not a normal review")
+		Expect(cmd.Frontmatter["assignee"]).To(Equal(""),
+			"an unconfigured owner must keep the pre-change frontmatter")
+	})
 })
 
 // recordingRecorder counts RecordPublish calls so the ledger half of the
