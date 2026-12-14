@@ -329,6 +329,46 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 			},
 		)
 
+		// The owner must reach the trigger path too: a non-forced /trigger of
+		// an oversized PR parks exactly like the poll path, and the reviewer
+		// would otherwise never see it.
+		It("stamps the configured human owner on a parked trigger publish", func() {
+			ghClient.GetPRDetailsReturns(pkg.PRDetails{
+				HeadSHA:      "abc123",
+				CloneURL:     "https://github.com/bborbe/repo.git",
+				BaseRef:      "main",
+				AuthorLogin:  "bborbe",
+				Title:        "Feature: add support",
+				Additions:    600,
+				ChangedFiles: 8,
+			}, nil)
+			run := func(cmd command.TriggerPRReviewCommand) error {
+				return db.Update(ctx, func(ctx context.Context, tx libkv.Tx) error {
+					_, _, err := command.RunTriggerPRReview(
+						ctx, tx, newCommandObject(cmd),
+						ghClient, createSender, taskCreationFilter, taskCreationFilter,
+						trustDecision, nil, "dev", 80, 200, "", "", "bborbe", 500, 100,
+						metrics, guard, nil, nil, currentDateTime,
+					)
+					return err
+				})
+			}
+
+			Expect(run(command.TriggerPRReviewCommand{URL: validPRURL})).To(Succeed())
+			_, parked := createSender.SendCommandArgsForCall(0)
+			Expect(parked.Frontmatter["phase"]).To(Equal("human_review"),
+				"the fixture must exercise the park branch")
+			Expect(parked.Frontmatter["assignee"]).To(Equal("bborbe"),
+				"a parked trigger publish must carry the owner, not an empty assignee")
+
+			Expect(run(command.TriggerPRReviewCommand{URL: validPRURL, Force: true})).To(Succeed())
+			_, reviewed := createSender.SendCommandArgsForCall(1)
+			Expect(reviewed.Frontmatter["phase"]).NotTo(Equal("human_review"),
+				"a forced re-review bypasses the park")
+			Expect(reviewed.Frontmatter["assignee"]).To(Equal("pr-reviewer-agent"),
+				"a reviewable record keeps the reviewer agent as its assignee")
+		})
+
 		// The defect this covers: the operator retries the review the POLL path
 		// published, which never passes through the command executor. A ledger
 		// holding only forced publishes finds no record and publishes a second
