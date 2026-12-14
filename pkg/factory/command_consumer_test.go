@@ -56,7 +56,7 @@ var _ = Describe("CreateCommandConsumer", func() {
 			taskCreationFilter,
 			trustDecision,
 			nil,
-			"dev", 80, 200, "", "", 0, 0,
+			"dev", 80, 200, "", "", "", 0, 0,
 			pkg.NewMetrics(),
 			new(mocks.RetryGuard),
 			nil,

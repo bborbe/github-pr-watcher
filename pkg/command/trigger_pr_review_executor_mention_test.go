@@ -85,7 +85,7 @@ var _ = Describe("trigger executor and mention mode", func() {
 			ghClient, createSender, taskCreationFilter, mentionFilter,
 			trust.NewAuthorAllowlist([]string{"bborbe"}),
 			nil,
-			"dev", 80, 200, "", "", 0, 0,
+			"dev", 80, 200, "", "", "", 0, 0,
 			metrics,
 			retryGuard,
 			nil,

@@ -529,6 +529,7 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 		a.MaxTitleLen,
 		a.TaskSuffix,
 		a.TargetVault,
+		a.HumanReviewOwner,
 		a.MaxAdditions,
 		a.MaxChangedFiles,
 		metrics, // shared with the watcher

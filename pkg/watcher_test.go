@@ -3793,6 +3793,72 @@ var _ = Describe("TaskPublisher parked publish vs the retry guard", func() {
 		Expect(cmd.Frontmatter["assignee"]).To(Equal(""),
 			"an unconfigured owner must keep the pre-change frontmatter")
 	})
+
+	It("stamps the configured owner on the untrusted-author park too", func() {
+		details := pkg.PRDetails{
+			HeadSHA:      "abc123",
+			CloneURL:     "https://github.com/bborbe/repo.git",
+			BaseRef:      "master",
+			Additions:    10,
+			ChangedFiles: 2,
+		}
+		taskID := pkg.DeriveTaskID("bborbe", "repo", 42, "abc123").String()
+		untrustedPublisher := pkg.NewTaskPublisher(
+			createSender,
+			trust.NewAuthorAllowlist([]string{"someone-else"}),
+			fakeMetrics,
+			pkg.TaskConfig{
+				Stage:            "dev",
+				MaxSlugLen:       pkg.DefaultMaxSlugLen,
+				MaxTitleLen:      pkg.DefaultMaxTitleLen,
+				MaxAdditions:     500,
+				MaxChangedFiles:  100,
+				HumanReviewOwner: "bborbe",
+			},
+			ghClient,
+			pkg.WithPublishRecorder(pkg.NewPublishRecorder(db, guard)),
+		)
+
+		Expect(untrustedPublisher.PublishCreate(ctx, pr, taskID, details)).To(BeTrue())
+		_, cmd := createSender.SendCommandArgsForCall(0)
+		Expect(cmd.Frontmatter["phase"]).To(Equal("human_review"),
+			"the untrusted branch is the second human_review site")
+		Expect(cmd.Frontmatter["assignee"]).To(Equal("bborbe"),
+			"the untrusted park must carry the owner as well")
+	})
+
+	It("leaves a normal review assigned to the reviewer agent, not the human owner", func() {
+		details := pkg.PRDetails{
+			HeadSHA:      "abc123",
+			CloneURL:     "https://github.com/bborbe/repo.git",
+			BaseRef:      "master",
+			Additions:    10,
+			ChangedFiles: 2,
+		}
+		taskID := pkg.DeriveTaskID("bborbe", "repo", 42, "abc123").String()
+		ownedPublisher := pkg.NewTaskPublisher(
+			createSender,
+			trust.NewAuthorAllowlist([]string{"alice"}),
+			fakeMetrics,
+			pkg.TaskConfig{
+				Stage:            "dev",
+				MaxSlugLen:       pkg.DefaultMaxSlugLen,
+				MaxTitleLen:      pkg.DefaultMaxTitleLen,
+				MaxAdditions:     500,
+				MaxChangedFiles:  100,
+				HumanReviewOwner: "bborbe",
+			},
+			ghClient,
+			pkg.WithPublishRecorder(pkg.NewPublishRecorder(db, guard)),
+		)
+
+		Expect(ownedPublisher.PublishCreate(ctx, pr, taskID, details)).To(BeTrue())
+		_, cmd := createSender.SendCommandArgsForCall(0)
+		Expect(cmd.Frontmatter["phase"]).NotTo(Equal("human_review"),
+			"the fixture must exercise the normal review branch")
+		Expect(cmd.Frontmatter["assignee"]).To(Equal("pr-reviewer-agent"),
+			"the human-review owner must not overwrite a reviewable record's assignee")
+	})
 })
 
 // recordingRecorder counts RecordPublish calls so the ledger half of the

@@ -199,9 +199,11 @@ func WithCompleteSender(sender task.CompleteCommandSender) TaskPublisherOption {
 }
 
 // CreateCommandOption configures BuildCreateCommand without widening its
-// positional parameter list for every caller: most tests and the trigger path
-// do not care about the human-review owner, and an omitted option must keep the
-// emitted frontmatter byte-identical to what shipped before.
+// positional parameter list for every caller: most tests omit it, and an
+// omitted option must keep the emitted frontmatter byte-identical to what
+// shipped before. The trigger path does pass it — a non-forced /trigger of an
+// oversized PR parks exactly like the poll path, so leaving it out there would
+// recreate the unowned row this option exists to remove.
 type CreateCommandOption func(*createCommandOptions)
 
 type createCommandOptions struct {
@@ -210,10 +212,12 @@ type createCommandOptions struct {
 
 // WithHumanReviewOwner stamps assignee on a record BuildCreateCommand parks at
 // human_review — the oversized park and the untrusted-author park. Empty leaves
-// assignee unset, the pre-change behaviour.
+// assignee unset, the pre-change behaviour. The value is trimmed here because a
+// stray space from a values file would otherwise produce an assignee that never
+// matches the controller's HUMAN_ASSIGNEES set and is silently cleared.
 func WithHumanReviewOwner(owner string) CreateCommandOption {
 	return func(o *createCommandOptions) {
-		o.humanReviewOwner = owner
+		o.humanReviewOwner = strings.TrimSpace(owner)
 	}
 }
 
@@ -2310,18 +2314,7 @@ func BuildCreateCommand(
 		author = "(unknown)"
 	}
 	return task.CreateCommand{
-		Title: computePRTitle(
-			pr.Provider(),
-			pr.Owner,
-			pr.Repo,
-			pr.Number,
-			details.HeadSHA,
-			pr.Title,
-			maxSlugLen,
-			maxTitleLen,
-			taskSuffix,
-			retryToken,
-		),
+		Title:          createCommandTitle(pr, details, maxSlugLen, maxTitleLen, taskSuffix, retryToken),
 		TargetVault:    targetVault,
 		TaskIdentifier: agentlib.TaskIdentifier(taskIDStr),
 		Frontmatter: buildHumanReviewFrontmatter(
