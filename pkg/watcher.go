@@ -2278,6 +2278,7 @@ func BuildCreateCommand(
 		opt(&options)
 	}
 	retryToken := retryTokenFor(taskIDStr, forced)
+	title := createCommandTitle(pr, details, maxSlugLen, maxTitleLen, taskSuffix, retryToken)
 	if trustResult.Success() {
 		// Park oversized PRs at human_review instead of spawning a review pod:
 		// a diff past the thresholds overflows the reviewer's context window
@@ -2287,7 +2288,7 @@ func BuildCreateCommand(
 		// re-review bypasses the park: the operator explicitly requested it.
 		if !forced && oversized(details, exclusion, maxAdditions, maxChangedFiles) {
 			return task.CreateCommand{
-				Title:          createCommandTitle(pr, details, maxSlugLen, maxTitleLen, taskSuffix, retryToken),
+				Title:          title,
 				TargetVault:    targetVault,
 				TaskIdentifier: agentlib.TaskIdentifier(taskIDStr),
 				Frontmatter: buildHumanReviewFrontmatter(
@@ -2302,7 +2303,7 @@ func BuildCreateCommand(
 			}
 		}
 		return task.CreateCommand{
-			Title:          createCommandTitle(pr, details, maxSlugLen, maxTitleLen, taskSuffix, retryToken),
+			Title:          title,
 			TargetVault:    targetVault,
 			TaskIdentifier: agentlib.TaskIdentifier(taskIDStr),
 			Frontmatter:    buildFrontmatter(pr, taskIDStr, stage, details),
@@ -2314,7 +2315,7 @@ func BuildCreateCommand(
 		author = "(unknown)"
 	}
 	return task.CreateCommand{
-		Title:          createCommandTitle(pr, details, maxSlugLen, maxTitleLen, taskSuffix, retryToken),
+		Title:          title,
 		TargetVault:    targetVault,
 		TaskIdentifier: agentlib.TaskIdentifier(taskIDStr),
 		Frontmatter: buildHumanReviewFrontmatter(
