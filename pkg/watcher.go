@@ -47,6 +47,15 @@ type TaskConfig struct {
 	// MaxChangedFiles parks PRs touching more than this many files at
 	// human_review instead of spawning a review pod. 0 disables the check.
 	MaxChangedFiles int
+	// HumanReviewOwner is the GitHub login stamped as the `assignee` on every
+	// record this publisher parks at human_review (an oversized PR, or an
+	// untrusted author's PR). Empty leaves the assignee unset — the
+	// pre-change behaviour, and the reason the park path was the one
+	// human_review route that reached disk with no owner while every
+	// review-pod route was stamped. The value must also appear in the
+	// consuming controller's HUMAN_ASSIGNEES, or its human_review chokepoint
+	// clears it on the next write.
+	HumanReviewOwner string
 }
 
 //counterfeiter:generate -o ../mocks/task_publisher.go --fake-name TaskPublisher . TaskPublisher
@@ -186,6 +195,29 @@ func WithRedriveLedger(ledger RedriveLedger) TaskPublisherOption {
 func WithCompleteSender(sender task.CompleteCommandSender) TaskPublisherOption {
 	return func(p *taskPublisher) {
 		p.completeSender = sender
+	}
+}
+
+// CreateCommandOption configures BuildCreateCommand without widening its
+// positional parameter list for every caller: most tests omit it, and an
+// omitted option must keep the emitted frontmatter byte-identical to what
+// shipped before. The trigger path does pass it — a non-forced /trigger of an
+// oversized PR parks exactly like the poll path, so leaving it out there would
+// recreate the unowned row this option exists to remove.
+type CreateCommandOption func(*createCommandOptions)
+
+type createCommandOptions struct {
+	humanReviewOwner string
+}
+
+// WithHumanReviewOwner stamps assignee on a record BuildCreateCommand parks at
+// human_review — the oversized park and the untrusted-author park. Empty leaves
+// assignee unset, the pre-change behaviour. The value is trimmed here because a
+// stray space from a values file would otherwise produce an assignee that never
+// matches the controller's HUMAN_ASSIGNEES set and is silently cleared.
+func WithHumanReviewOwner(owner string) CreateCommandOption {
+	return func(o *createCommandOptions) {
+		o.humanReviewOwner = strings.TrimSpace(owner)
 	}
 }
 
@@ -402,6 +434,7 @@ func (p *taskPublisher) publishReview(
 		p.cfg.MaxAdditions,
 		p.cfg.MaxChangedFiles,
 		exclusion,
+		WithHumanReviewOwner(p.cfg.HumanReviewOwner),
 	)
 
 	if err := p.createSender.SendCommand(ctx, cmd); err != nil {
@@ -2193,6 +2226,29 @@ func (w *watcher) qualifiesForMechanicalOverride(
 	return overrideQualifies
 }
 
+// createCommandTitle derives the vault title for a review record. The same call
+// is repeated across BuildCreateCommand's three branches; inlined it pushed the
+// function past the funlen ceiling.
+func createCommandTitle(
+	pr PullRequest,
+	details PRDetails,
+	maxSlugLen, maxTitleLen int,
+	taskSuffix, retryToken string,
+) string {
+	return computePRTitle(
+		pr.Provider(),
+		pr.Owner,
+		pr.Repo,
+		pr.Number,
+		details.HeadSHA,
+		pr.Title,
+		maxSlugLen,
+		maxTitleLen,
+		taskSuffix,
+		retryToken,
+	)
+}
+
 // BuildCreateCommand builds a CreateTaskCommand for a PR given its details and trust result.
 // It is used by both the poll path (via PublishCreate) and the single-PR trigger handler.
 //
@@ -2215,8 +2271,14 @@ func BuildCreateCommand(
 	maxAdditions int,
 	maxChangedFiles int,
 	exclusion Exclusion,
+	opts ...CreateCommandOption,
 ) task.CreateCommand {
+	var options createCommandOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	retryToken := retryTokenFor(taskIDStr, forced)
+	title := createCommandTitle(pr, details, maxSlugLen, maxTitleLen, taskSuffix, retryToken)
 	if trustResult.Success() {
 		// Park oversized PRs at human_review instead of spawning a review pod:
 		// a diff past the thresholds overflows the reviewer's context window
@@ -2226,38 +2288,22 @@ func BuildCreateCommand(
 		// re-review bypasses the park: the operator explicitly requested it.
 		if !forced && oversized(details, exclusion, maxAdditions, maxChangedFiles) {
 			return task.CreateCommand{
-				Title: computePRTitle(
-					pr.Provider(),
-					pr.Owner,
-					pr.Repo,
-					pr.Number,
-					details.HeadSHA,
-					pr.Title,
-					maxSlugLen,
-					maxTitleLen,
-					taskSuffix,
-					retryToken,
-				),
+				Title:          title,
 				TargetVault:    targetVault,
 				TaskIdentifier: agentlib.TaskIdentifier(taskIDStr),
-				Frontmatter:    buildHumanReviewFrontmatter(pr, taskIDStr, stage, details),
+				Frontmatter: buildHumanReviewFrontmatter(
+					pr,
+					taskIDStr,
+					stage,
+					details,
+					options.humanReviewOwner,
+				),
 				Body: buildParkedBody(pr, details, exclusion,
 					maxAdditions, maxChangedFiles),
 			}
 		}
 		return task.CreateCommand{
-			Title: computePRTitle(
-				pr.Provider(),
-				pr.Owner,
-				pr.Repo,
-				pr.Number,
-				details.HeadSHA,
-				pr.Title,
-				maxSlugLen,
-				maxTitleLen,
-				taskSuffix,
-				retryToken,
-			),
+			Title:          title,
 			TargetVault:    targetVault,
 			TaskIdentifier: agentlib.TaskIdentifier(taskIDStr),
 			Frontmatter:    buildFrontmatter(pr, taskIDStr, stage, details),
@@ -2269,22 +2315,17 @@ func BuildCreateCommand(
 		author = "(unknown)"
 	}
 	return task.CreateCommand{
-		Title: computePRTitle(
-			pr.Provider(),
-			pr.Owner,
-			pr.Repo,
-			pr.Number,
-			details.HeadSHA,
-			pr.Title,
-			maxSlugLen,
-			maxTitleLen,
-			taskSuffix,
-			retryToken,
-		),
+		Title:          title,
 		TargetVault:    targetVault,
 		TaskIdentifier: agentlib.TaskIdentifier(taskIDStr),
-		Frontmatter:    buildHumanReviewFrontmatter(pr, taskIDStr, stage, details),
-		Body:           buildUntrustedBody(author, trustResult.Description()),
+		Frontmatter: buildHumanReviewFrontmatter(
+			pr,
+			taskIDStr,
+			stage,
+			details,
+			options.humanReviewOwner,
+		),
+		Body: buildUntrustedBody(author, trustResult.Description()),
 	}
 }
 
@@ -2420,10 +2461,11 @@ func buildHumanReviewFrontmatter(
 	pr PullRequest,
 	taskIDStr, stage string,
 	details PRDetails,
+	humanReviewOwner string,
 ) agentlib.TaskFrontmatter {
 	return agentlib.TaskFrontmatter{
 		"task_type":       "pr-review",
-		"assignee":        "",
+		"assignee":        humanReviewOwner,
 		"phase":           "human_review",
 		"status":          "todo",
 		"stage":           stage,

@@ -104,7 +104,7 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 				newCommandObject(cmd),
 				ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 				nil,
-				"dev", 80, 200, "", "", 0, 0,
+				"dev", 80, 200, "", "", "", 0, 0,
 				pkg.NewMetrics(),
 				new(mocks.RetryGuard),
 				nil,
@@ -225,7 +225,7 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 					ctx, tx, newCommandObject(cmd),
 					ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 					nil,
-					"dev", 80, 200, "", "", 0, 0,
+					"dev", 80, 200, "", "", "", 0, 0,
 					metrics, g, nil,
 					nil, currentDateTime)
 				return err
@@ -298,6 +298,7 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 							200,
 							"",
 							"",
+							"",
 							500,
 							100,
 							metrics,
@@ -327,6 +328,46 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 					"no suppression may be recorded for a parked PR")
 			},
 		)
+
+		// The owner must reach the trigger path too: a non-forced /trigger of
+		// an oversized PR parks exactly like the poll path, and the reviewer
+		// would otherwise never see it.
+		It("stamps the configured human owner on a parked trigger publish", func() {
+			ghClient.GetPRDetailsReturns(pkg.PRDetails{
+				HeadSHA:      "abc123",
+				CloneURL:     "https://github.com/bborbe/repo.git",
+				BaseRef:      "main",
+				AuthorLogin:  "bborbe",
+				Title:        "Feature: add support",
+				Additions:    600,
+				ChangedFiles: 8,
+			}, nil)
+			run := func(cmd command.TriggerPRReviewCommand) error {
+				return db.Update(ctx, func(ctx context.Context, tx libkv.Tx) error {
+					_, _, err := command.RunTriggerPRReview(
+						ctx, tx, newCommandObject(cmd),
+						ghClient, createSender, taskCreationFilter, taskCreationFilter,
+						trustDecision, nil, "dev", 80, 200, "", "", "bborbe", 500, 100,
+						metrics, guard, nil, nil, currentDateTime,
+					)
+					return err
+				})
+			}
+
+			Expect(run(command.TriggerPRReviewCommand{URL: validPRURL})).To(Succeed())
+			_, parked := createSender.SendCommandArgsForCall(0)
+			Expect(parked.Frontmatter["phase"]).To(Equal("human_review"),
+				"the fixture must exercise the park branch")
+			Expect(parked.Frontmatter["assignee"]).To(Equal("bborbe"),
+				"a parked trigger publish must carry the owner, not an empty assignee")
+
+			Expect(run(command.TriggerPRReviewCommand{URL: validPRURL, Force: true})).To(Succeed())
+			_, reviewed := createSender.SendCommandArgsForCall(1)
+			Expect(reviewed.Frontmatter["phase"]).NotTo(Equal("human_review"),
+				"a forced re-review bypasses the park")
+			Expect(reviewed.Frontmatter["assignee"]).To(Equal("pr-reviewer-agent"),
+				"a reviewable record keeps the reviewer agent as its assignee")
+		})
 
 		// The defect this covers: the operator retries the review the POLL path
 		// published, which never passes through the command executor. A ledger
@@ -447,7 +488,7 @@ var _ = Describe("NewTriggerPRReviewCommandExecutor", func() {
 			guardFake := new(mocks.RetryGuard)
 			executor := command.NewTriggerPRReviewCommandExecutor(
 				ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
-				nil, "dev", 80, 200, "", "", 0, 0,
+				nil, "dev", 80, 200, "", "", "", 0, 0,
 				metrics, guardFake, nil,
 				nil, currentDateTime)
 			err := db.Update(ctx, func(ctx context.Context, tx libkv.Tx) error {
@@ -495,7 +536,7 @@ var _ = Describe("mechanical-override authors defer to the poll path", func() {
 			newCommandObject(cmd),
 			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			authors,
-			"dev", 80, 200, "", "", 0, 0,
+			"dev", 80, 200, "", "", "", 0, 0,
 			pkg.NewMetrics(),
 			new(mocks.RetryGuard),
 			nil,
@@ -657,7 +698,7 @@ var _ = Describe(
 				newCommandObject(publishedCmd),
 				ghClient, executorSender, taskCreationFilter, taskCreationFilter, trustDecision,
 				nil,
-				"dev", 80, 200, "", "", 0, 0,
+				"dev", 80, 200, "", "", "", 0, 0,
 				pkg.NewMetrics(),
 				new(mocks.RetryGuard),
 				nil,
@@ -698,7 +739,7 @@ var _ = Describe(
 				newCommandObject(publishedCmd),
 				ghClient, executorSender, taskCreationFilter, taskCreationFilter, trustDecision,
 				nil,
-				"dev", 80, 200, "", "", 0, 0,
+				"dev", 80, 200, "", "", "", 0, 0,
 				pkg.NewMetrics(),
 				new(mocks.RetryGuard),
 				nil,
@@ -767,7 +808,7 @@ var _ = Describe("executor crash recovery (spec 066 AC 16)", func() {
 			killedCtx, nil, commandObject,
 			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
-			"dev", 80, 200, "", "", 0, 0,
+			"dev", 80, 200, "", "", "", 0, 0,
 			pkg.NewMetrics(),
 			new(mocks.RetryGuard),
 			nil,
@@ -800,7 +841,7 @@ var _ = Describe("executor crash recovery (spec 066 AC 16)", func() {
 			context.Background(), nil, commandObject,
 			ghClient, freshSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
-			"dev", 80, 200, "", "", 0, 0,
+			"dev", 80, 200, "", "", "", 0, 0,
 			pkg.NewMetrics(),
 			new(mocks.RetryGuard),
 			nil,
@@ -874,7 +915,7 @@ var _ = Describe("force-true branch (spec 067)", func() {
 			newCommandObject(cmd),
 			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
-			"dev", 80, 200, "", "", 0, 0,
+			"dev", 80, 200, "", "", "", 0, 0,
 			pkg.NewMetrics(),
 			new(mocks.RetryGuard),
 			nil,
@@ -988,7 +1029,7 @@ var _ = Describe("force-true branch (spec 067)", func() {
 			newCommandObject(command.TriggerPRReviewCommand{URL: validPRURL, Force: true}),
 			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
-			"dev", 80, 200, "", "", 0, 0,
+			"dev", 80, 200, "", "", "", 0, 0,
 			metrics,
 			new(mocks.RetryGuard),
 			nil,
@@ -1054,7 +1095,7 @@ var _ = Describe("override ledger gate", func() {
 			newCommandObject(command.TriggerPRReviewCommand{URL: validPRURL}),
 			ghClient, createSender, taskCreationFilter, taskCreationFilter, trustDecision,
 			nil,
-			"dev", 80, 200, "", "", 0, 0,
+			"dev", 80, 200, "", "", "", 0, 0,
 			pkg.NewMetrics(),
 			new(mocks.RetryGuard),
 			ledger,

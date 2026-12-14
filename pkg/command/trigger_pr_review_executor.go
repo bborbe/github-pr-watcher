@@ -58,6 +58,7 @@ func NewTriggerPRReviewCommandExecutor(
 	maxTitleLen int,
 	taskSuffix string,
 	targetVault string,
+	humanReviewOwner string,
 	maxAdditions int,
 	maxChangedFiles int,
 	metrics pkg.Metrics,
@@ -75,6 +76,7 @@ func NewTriggerPRReviewCommandExecutor(
 				ghClient, createSender, taskCreationFilter, mentionFilter, trustDecision,
 				mechanicalOverrideAuthors,
 				stage, maxSlugLen, maxTitleLen, taskSuffix, targetVault,
+				humanReviewOwner,
 				maxAdditions, maxChangedFiles, metrics,
 				retryGuard, overrideLedger, coalescer, currentDateTime,
 			)
@@ -108,6 +110,7 @@ func runTriggerPRReview(
 	maxTitleLen int,
 	taskSuffix string,
 	targetVault string,
+	humanReviewOwner string,
 	maxAdditions int,
 	maxChangedFiles int,
 	metrics pkg.Metrics,
@@ -191,12 +194,11 @@ func runTriggerPRReview(
 	// A forced re-review bypasses the park regardless, but the exclusion is
 	// still computed here: it feeds the `.reviewignore` audit line on the task
 	// body, which must appear on every review task, not only parked ones.
-	exclusion := pkg.ReviewIgnoreExclusion(
-		ctx, ghClient, prInfo.Owner, prInfo.Repo, prInfo.Number, cmd.URL,
-	)
+	exclusion := computeExclusion(ctx, ghClient, prInfo, cmd.URL)
 	parked, err := publishCreateCommand(
 		ctx, prInfo, cmd, details, trustResult, createSender, taskIDStr,
 		stage, maxSlugLen, maxTitleLen, taskSuffix, targetVault,
+		humanReviewOwner,
 		maxAdditions, maxChangedFiles, metrics, exclusion,
 	)
 	if err != nil {
@@ -581,6 +583,19 @@ func deriveTaskID(
 	).String()
 }
 
+// computeExclusion reads the repo's `.reviewignore` for this PR. It is a
+// one-line helper only so runTriggerPRReview stays under the funlen ceiling.
+func computeExclusion(
+	ctx context.Context,
+	ghClient pkg.GitHubClient,
+	prInfo *prurl.PRInfo,
+	url string,
+) pkg.Exclusion {
+	return pkg.ReviewIgnoreExclusion(
+		ctx, ghClient, prInfo.Owner, prInfo.Repo, prInfo.Number, url,
+	)
+}
+
 // publishCreateCommand builds the downstream CreateTaskCommand and
 // publishes it via createSender. It reports whether the publish parked the PR
 // at human_review — no reviewer pod will run — so the caller can skip the
@@ -599,6 +614,7 @@ func publishCreateCommand(
 	maxTitleLen int,
 	taskSuffix string,
 	targetVault string,
+	humanReviewOwner string,
 	maxAdditions int,
 	maxChangedFiles int,
 	metrics pkg.Metrics,
@@ -618,6 +634,7 @@ func publishCreateCommand(
 		pr, details, taskIDStr, stage, maxSlugLen, maxTitleLen, taskSuffix,
 		targetVault, trustResult, cmd.Force, maxAdditions, maxChangedFiles,
 		exclusion,
+		pkg.WithHumanReviewOwner(humanReviewOwner),
 	)
 	if err := createSender.SendCommand(ctx, createCmd); err != nil {
 		// Transient: downstream Kafka send error. Framework emits Failure and

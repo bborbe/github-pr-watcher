@@ -46,6 +46,7 @@ var _ = func(
 	maxTitleLen int,
 	taskSuffix string,
 	targetVault string,
+	humanReviewOwner string,
 	maxAdditions int,
 	maxChangedFiles int,
 	metrics pkg.Metrics,
@@ -59,6 +60,7 @@ var _ = func(
 		ghClient, createSender, taskCreationFilter, mentionFilter, trustDecision,
 		mechanicalOverrideAuthors,
 		stage, maxSlugLen, maxTitleLen, taskSuffix, targetVault,
+		humanReviewOwner,
 		maxAdditions, maxChangedFiles, metrics,
 		retryGuard, overrideLedger, coalescer, currentDateTime,
 	)
