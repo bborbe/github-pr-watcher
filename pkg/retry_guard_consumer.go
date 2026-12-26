@@ -18,7 +18,7 @@ import (
 	libkv "github.com/bborbe/kv"
 	"github.com/bborbe/log"
 	"github.com/bborbe/run"
-	domain "github.com/bborbe/vault-cli/pkg/domain"
+	domain "github.com/bborbe/vault/pkg/domain"
 	"github.com/golang/glog"
 )
 

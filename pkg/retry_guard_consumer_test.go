@@ -19,7 +19,7 @@ import (
 	libkafkamocks "github.com/bborbe/kafka/mocks"
 	libkv "github.com/bborbe/kv"
 	libtime "github.com/bborbe/time"
-	domain "github.com/bborbe/vault-cli/pkg/domain"
+	domain "github.com/bborbe/vault/pkg/domain"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
