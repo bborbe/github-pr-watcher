@@ -71,9 +71,7 @@ var _ = Describe("forge", func() {
 				pkg.Exclusion{},
 			)
 			Expect(cmd.Title).To(HavePrefix("PR Review forgejo - acme-app - 7 - abc123de"))
-			Expect(
-				cmd.Body,
-			).To(ContainSubstring("**Repo:** [acme/app](https://forgejo.example.com/acme/app)"))
+			Expect(cmd.Body).To(ContainSubstring("**Repo:** [acme/app](https://forgejo.example.com/acme/app)"))
 
 			// The URL the record carries must be one prurl recognises as a
 			// Forgejo PR — that is what selects the review agent's Forgejo
@@ -115,9 +113,7 @@ var _ = Describe("forge", func() {
 			)
 			Expect(cmd.Title).To(HavePrefix("PR Review github - acme-app - 7 - abc123de"))
 			Expect(cmd.Body).To(ContainSubstring("https://github.com/acme/app/pull/7"))
-			Expect(
-				cmd.Body,
-			).To(ContainSubstring("**Repo:** [acme/app](https://github.com/acme/app)"))
+			Expect(cmd.Body).To(ContainSubstring("**Repo:** [acme/app](https://github.com/acme/app)"))
 
 			info, err := prurl.ParsePRURL(ctx, githubPR.HTMLURL)
 			Expect(err).NotTo(HaveOccurred())
@@ -128,23 +124,18 @@ var _ = Describe("forge", func() {
 	Describe("DerivePRTaskID", func() {
 		It("keeps the shipped GitHub key shape", func() {
 			githubPR := pkg.PullRequest{Owner: "acme", Repo: "app", Number: 7}
-			Expect(
-				pkg.DerivePRTaskID(githubPR, "sha"),
-			).To(Equal(pkg.DeriveTaskID("acme", "app", 7, "sha")))
+			Expect(pkg.DerivePRTaskID(githubPR, "sha")).To(Equal(pkg.DeriveTaskID("acme", "app", 7, "sha")))
 			Expect(pkg.DerivePRTaskIDOverride(githubPR, "sha")).
 				To(Equal(pkg.DeriveTaskIDOverride("acme", "app", 7, "sha")))
 		})
 
-		It(
-			"qualifies a non-GitHub PR by host so it cannot dedupe against its GitHub sibling",
-			func() {
-				Expect(pkg.DerivePRTaskID(forgejoPR, "sha")).
-					NotTo(Equal(pkg.DeriveTaskID("acme", "app", 7, "sha")))
-				Expect(pkg.DerivePRTaskIDOverride(forgejoPR, "sha")).
-					NotTo(Equal(pkg.DeriveTaskIDOverride("acme", "app", 7, "sha")))
-				Expect(pkg.DerivePRTaskIDOverride(forgejoPR, "sha")).
-					NotTo(Equal(pkg.DerivePRTaskID(forgejoPR, "sha")))
-			},
-		)
+		It("qualifies a non-GitHub PR by host so it cannot dedupe against its GitHub sibling", func() {
+			Expect(pkg.DerivePRTaskID(forgejoPR, "sha")).
+				NotTo(Equal(pkg.DeriveTaskID("acme", "app", 7, "sha")))
+			Expect(pkg.DerivePRTaskIDOverride(forgejoPR, "sha")).
+				NotTo(Equal(pkg.DeriveTaskIDOverride("acme", "app", 7, "sha")))
+			Expect(pkg.DerivePRTaskIDOverride(forgejoPR, "sha")).
+				NotTo(Equal(pkg.DerivePRTaskID(forgejoPR, "sha")))
+		})
 	})
 })
