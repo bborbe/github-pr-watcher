@@ -276,7 +276,14 @@ func (c *client) GetPRDetails(
 		number,
 	)
 	if err := c.get(ctx, path, &apiPR); err != nil {
-		return pkg.PRDetails{}, errors.Wrapf(ctx, err, "get forgejo pr %s/%s#%d", owner, repo, number)
+		return pkg.PRDetails{}, errors.Wrapf(
+			ctx,
+			err,
+			"get forgejo pr %s/%s#%d",
+			owner,
+			repo,
+			number,
+		)
 	}
 	return pkg.PRDetails{
 		HeadSHA:          apiPR.headSHA(),
@@ -310,7 +317,14 @@ func (c *client) ListReviews(
 	for page := 1; page <= maxPRPages; page++ {
 		select {
 		case <-ctx.Done():
-			return nil, errors.Wrapf(ctx, ctx.Err(), "list forgejo reviews %s/%s#%d", owner, repo, number)
+			return nil, errors.Wrapf(
+				ctx,
+				ctx.Err(),
+				"list forgejo reviews %s/%s#%d",
+				owner,
+				repo,
+				number,
+			)
 		default:
 		}
 		path := fmt.Sprintf(
@@ -356,7 +370,14 @@ func (c *client) ListPRFiles(
 	for page := 1; page <= maxPRPages; page++ {
 		select {
 		case <-ctx.Done():
-			return nil, errors.Wrapf(ctx, ctx.Err(), "list forgejo pr files %s/%s#%d", owner, repo, number)
+			return nil, errors.Wrapf(
+				ctx,
+				ctx.Err(),
+				"list forgejo pr files %s/%s#%d",
+				owner,
+				repo,
+				number,
+			)
 		default:
 		}
 		path := fmt.Sprintf(
@@ -369,7 +390,14 @@ func (c *client) ListPRFiles(
 		)
 		var listed []apiChangedFile
 		if err := c.get(ctx, path, &listed); err != nil {
-			return nil, errors.Wrapf(ctx, err, "list forgejo pr files %s/%s#%d", owner, repo, number)
+			return nil, errors.Wrapf(
+				ctx,
+				err,
+				"list forgejo pr files %s/%s#%d",
+				owner,
+				repo,
+				number,
+			)
 		}
 		for _, file := range listed {
 			files = append(files, pkg.PRFile{
@@ -407,7 +435,8 @@ func (c *client) GetCommitState(
 		return "", errors.Wrapf(ctx, err, "get forgejo commit status %s/%s@%s", owner, repo, ref)
 	}
 	if statusCode == http.StatusNotFound {
-		glog.V(2).Infof("forgejo commit status not found %s/%s@%s, reporting pending", owner, repo, ref)
+		glog.V(2).
+			Infof("forgejo commit status not found %s/%s@%s, reporting pending", owner, repo, ref)
 		return "pending", nil
 	}
 	switch status.State {

@@ -87,12 +87,13 @@ var _ = Describe("pkg/forgejo", func() {
 
 	Describe("SearchPRs", func() {
 		It("returns only PRs updated at or after since, mapped with the forge host", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/pulls"))
-				Expect(r.URL.Query().Get("state")).To(Equal("open"))
-				Expect(r.URL.Query().Get("sort")).To(Equal("recentupdate"))
-				Expect(r.Header.Get("Authorization")).To(Equal("token tok"))
-				jsonResponse(w, `[
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/pulls"))
+					Expect(r.URL.Query().Get("state")).To(Equal("open"))
+					Expect(r.URL.Query().Get("sort")).To(Equal("recentupdate"))
+					Expect(r.Header.Get("Authorization")).To(Equal("token tok"))
+					jsonResponse(w, `[
 					{"id": 1, "number": 7, "title": "Old", "draft": false,
 					 "updated_at": "2026-01-01T00:00:00Z",
 					 "user": {"login": "alice"}, "labels": [{"name": "bug"}]},
@@ -100,7 +101,8 @@ var _ = Describe("pkg/forgejo", func() {
 					 "updated_at": "2026-01-03T00:00:00Z",
 					 "user": {"login": "bob"}, "labels": []}
 				]`)
-			}))
+				}),
+			)
 			defer server.Close()
 
 			since := parseDateTime("2026-01-02T00:00:00Z")
@@ -123,16 +125,24 @@ var _ = Describe("pkg/forgejo", func() {
 		})
 
 		It("aggregates every configured repo", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/v1/repos/acme/app/pulls":
-					jsonResponse(w, `[{"id":1,"number":1,"title":"a","updated_at":"2026-01-03T00:00:00Z"}]`)
-				case "/api/v1/repos/acme/lib/pulls":
-					jsonResponse(w, `[{"id":2,"number":2,"title":"b","updated_at":"2026-01-03T00:00:00Z"}]`)
-				default:
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/v1/repos/acme/app/pulls":
+						jsonResponse(
+							w,
+							`[{"id":1,"number":1,"title":"a","updated_at":"2026-01-03T00:00:00Z"}]`,
+						)
+					case "/api/v1/repos/acme/lib/pulls":
+						jsonResponse(
+							w,
+							`[{"id":2,"number":2,"title":"b","updated_at":"2026-01-03T00:00:00Z"}]`,
+						)
+					default:
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}),
+			)
 			defer server.Close()
 
 			result, err := newClient(server, "acme/app", "acme/lib").
@@ -144,9 +154,11 @@ var _ = Describe("pkg/forgejo", func() {
 		})
 
 		It("returns nothing for a page above the first", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				Fail("no request expected for page 2")
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					Fail("no request expected for page 2")
+				}),
+			)
 			defer server.Close()
 
 			result, err := newClient(server, "acme/app").
@@ -158,12 +170,14 @@ var _ = Describe("pkg/forgejo", func() {
 
 	Describe("SearchOpenPRs", func() {
 		It("returns every open PR with no updated bound", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				jsonResponse(w, `[
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					jsonResponse(w, `[
 					{"id":1,"number":1,"title":"a","updated_at":"2020-01-01T00:00:00Z"},
 					{"id":2,"number":2,"title":"b","updated_at":"2026-01-01T00:00:00Z"}
 				]`)
-			}))
+				}),
+			)
 			defer server.Close()
 
 			result, err := newClient(server, "acme/app").SearchOpenPRs(ctx, "", 1)
@@ -174,14 +188,16 @@ var _ = Describe("pkg/forgejo", func() {
 
 	Describe("SearchLabeledPRs", func() {
 		It("keeps only PRs carrying the label", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				jsonResponse(w, `[
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					jsonResponse(w, `[
 					{"id":1,"number":1,"title":"a","updated_at":"2020-01-01T00:00:00Z",
 					 "labels":[{"name":"auto-merge"}]},
 					{"id":2,"number":2,"title":"b","updated_at":"2020-01-01T00:00:00Z",
 					 "labels":[{"name":"bug"}]}
 				]`)
-			}))
+				}),
+			)
 			defer server.Close()
 
 			result, err := newClient(server, "acme/app").SearchLabeledPRs(ctx, "", "auto-merge", 1)
@@ -193,9 +209,10 @@ var _ = Describe("pkg/forgejo", func() {
 
 	Describe("GetPRDetails", func() {
 		It("maps the head SHA, clone URL, refs and size", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/pulls/7"))
-				jsonResponse(w, `{
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/pulls/7"))
+					jsonResponse(w, `{
 					"id": 1, "number": 7, "title": "Fix", "draft": false,
 					"additions": 12, "changed_files": 3,
 					"updated_at": "2026-01-03T00:00:00Z",
@@ -206,7 +223,8 @@ var _ = Describe("pkg/forgejo", func() {
 					"base": {"ref": "master", "sha": "def456",
 					         "repo": {"full_name": "acme/app", "clone_url": "https://forgejo.example.com/acme/app.git"}}
 				}`)
-			}))
+				}),
+			)
 			defer server.Close()
 
 			details, err := newClient(server, "acme/app").GetPRDetails(ctx, "acme", "app", 7)
@@ -227,9 +245,11 @@ var _ = Describe("pkg/forgejo", func() {
 		})
 
 		It("errors on a missing PR", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusNotFound)
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusNotFound)
+				}),
+			)
 			defer server.Close()
 
 			_, err := newClient(server, "acme/app").GetPRDetails(ctx, "acme", "app", 99)
@@ -239,9 +259,10 @@ var _ = Describe("pkg/forgejo", func() {
 
 	Describe("ListReviews", func() {
 		It("maps Forgejo review states onto the watcher's vocabulary", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/pulls/7/reviews"))
-				jsonResponse(w, `[
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/pulls/7/reviews"))
+					jsonResponse(w, `[
 					{"id": 1, "state": "REQUEST_CHANGES", "body": "nope",
 					 "commit_id": "abc123", "user": {"login": "reviewer"}},
 					{"id": 2, "state": "COMMENT", "body": "fyi", "user": {"login": "someone"}},
@@ -249,7 +270,8 @@ var _ = Describe("pkg/forgejo", func() {
 					 "user": {"login": "reviewer"}},
 					{"id": 4, "state": "APPROVED", "body": "lgtm", "user": {"login": "reviewer"}}
 				]`)
-			}))
+				}),
+			)
 			defer server.Close()
 
 			reviews, err := newClient(server, "acme/app").ListReviews(ctx, "acme", "app", 7)
@@ -266,13 +288,15 @@ var _ = Describe("pkg/forgejo", func() {
 
 	Describe("ListPRFiles", func() {
 		It("returns filenames and additions with an empty patch", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/pulls/7/files"))
-				jsonResponse(w, `[
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/pulls/7/files"))
+					jsonResponse(w, `[
 					{"filename": "main.go", "additions": 5},
 					{"filename": "vendor/x.go", "additions": 900}
 				]`)
-			}))
+				}),
+			)
 			defer server.Close()
 
 			files, err := newClient(server, "acme/app").ListPRFiles(ctx, "acme", "app", 7)
@@ -286,10 +310,12 @@ var _ = Describe("pkg/forgejo", func() {
 
 	Describe("GetCommitState", func() {
 		It("reports success for a green combined status", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/commits/abc123/status"))
-				jsonResponse(w, `{"state": "success", "total_count": 2}`)
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/commits/abc123/status"))
+					jsonResponse(w, `{"state": "success", "total_count": 2}`)
+				}),
+			)
 			defer server.Close()
 
 			state, err := newClient(server, "acme/app").GetCommitState(ctx, "acme", "app", "abc123")
@@ -298,9 +324,11 @@ var _ = Describe("pkg/forgejo", func() {
 		})
 
 		It("maps error to failure so a red status never reads green", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				jsonResponse(w, `{"state": "error"}`)
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					jsonResponse(w, `{"state": "error"}`)
+				}),
+			)
 			defer server.Close()
 
 			state, err := newClient(server, "acme/app").GetCommitState(ctx, "acme", "app", "abc123")
@@ -309,9 +337,11 @@ var _ = Describe("pkg/forgejo", func() {
 		})
 
 		It("reports pending when the ref carries no status", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusNotFound)
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusNotFound)
+				}),
+			)
 			defer server.Close()
 
 			state, err := newClient(server, "acme/app").GetCommitState(ctx, "acme", "app", "abc123")
@@ -322,11 +352,13 @@ var _ = Describe("pkg/forgejo", func() {
 
 	Describe("GetReviewIgnore", func() {
 		It("parses the repo's .reviewignore", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/raw/.reviewignore"))
-				Expect(r.Header.Get("Authorization")).To(Equal("token tok"))
-				_, _ = w.Write([]byte("vendor/\n"))
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/raw/.reviewignore"))
+					Expect(r.Header.Get("Authorization")).To(Equal("token tok"))
+					_, _ = w.Write([]byte("vendor/\n"))
+				}),
+			)
 			defer server.Close()
 
 			matcher, err := newClient(server, "acme/app").GetReviewIgnore(ctx, "acme", "app")
@@ -337,9 +369,11 @@ var _ = Describe("pkg/forgejo", func() {
 		})
 
 		It("excludes nothing when the file is absent", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusNotFound)
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusNotFound)
+				}),
+			)
 			defer server.Close()
 
 			matcher, err := newClient(server, "acme/app").GetReviewIgnore(ctx, "acme", "app")
@@ -350,10 +384,12 @@ var _ = Describe("pkg/forgejo", func() {
 
 	Describe("GetMaintainerConfig", func() {
 		It("parses the repo's .maintainer.yaml", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/raw/.maintainer.yaml"))
-				_, _ = w.Write([]byte("prReviewer:\n  autoApprove: true\n"))
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					Expect(r.URL.Path).To(Equal("/api/v1/repos/acme/app/raw/.maintainer.yaml"))
+					_, _ = w.Write([]byte("prReviewer:\n  autoApprove: true\n"))
+				}),
+			)
 			defer server.Close()
 
 			cfg, err := newClient(server, "acme/app").GetMaintainerConfig(ctx, "acme", "app")
@@ -362,9 +398,11 @@ var _ = Describe("pkg/forgejo", func() {
 		})
 
 		It("returns the zero config when the file is absent", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusNotFound)
-			}))
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusNotFound)
+				}),
+			)
 			defer server.Close()
 
 			cfg, err := newClient(server, "acme/app").GetMaintainerConfig(ctx, "acme", "app")
