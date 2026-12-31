@@ -328,6 +328,28 @@ var _ = Describe("GitHub API metrics", func() {
 
 		Expect(githubAPIRateLimitedValue(credential, "core", "primary")).To(Equal(float64(1)))
 	})
+
+	It("classifies from the body wording over the header signal", func() {
+		const credential = "test-body-wording"
+		const body = `{"message":"You have exceeded a secondary rate limit"}`
+		apiMetrics := pkg.NewGitHubAPIMetrics(credential, githubAPITestCluster)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(body))
+		}))
+		DeferCleanup(srv.Close)
+
+		client := srv.Client()
+		pkg.NewGitHubClient(client, apiMetrics)
+
+		resp, err := client.Get(srv.URL + "/repos/o/r/pulls")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Body.Close()).To(Succeed())
+
+		Expect(githubAPIRateLimitedValue(credential, "core", "secondary")).To(Equal(float64(1)))
+		Expect(githubAPIRateLimitedValue(credential, "core", "primary")).To(Equal(float64(0)))
+	})
 })
 
 // failingRoundTripper returns a transport error for every request.
