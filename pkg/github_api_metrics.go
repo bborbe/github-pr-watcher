@@ -5,8 +5,12 @@
 package pkg
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"strings"
+
+	libhttp "github.com/bborbe/http"
 )
 
 // Rate-limit bucket values reported on the github_api_* counters.
@@ -22,9 +26,56 @@ const (
 	githubAPIOutcomeError   = "error"
 )
 
-// githubAPIRateLimitClassUnclassified is the only rate-limit class emitted
-// until a classification rule distinguishes primary from secondary limiting.
-const githubAPIRateLimitClassUnclassified = "unclassified"
+// Rate-limit class values reported on github_api_rate_limited_total. The class
+// is read from the response with the shared bborbe/http classifier;
+// unclassified is the fallback when the response carries no recognizable limit
+// signal.
+const (
+	githubAPIRateLimitClassPrimary      = "primary"
+	githubAPIRateLimitClassSecondary    = "secondary"
+	githubAPIRateLimitClassUnclassified = "unclassified"
+)
+
+// githubAPIRateLimitClasses lists every class value pre-initialised to zero.
+var githubAPIRateLimitClasses = []string{
+	githubAPIRateLimitClassPrimary,
+	githubAPIRateLimitClassSecondary,
+	githubAPIRateLimitClassUnclassified,
+}
+
+// rateLimitClass classifies resp with the shared GitHub rate-limit rule
+// (bborbe/http ClassifyRateLimitResponse). The response body is read into a
+// copy and restored so the caller still reads the full body.
+func rateLimitClass(resp *http.Response) string {
+	switch libhttp.ClassifyRateLimitResponse(resp, readAndRestoreBody(resp)) {
+	case libhttp.RateLimitClassPrimary:
+		return githubAPIRateLimitClassPrimary
+	case libhttp.RateLimitClassSecondary:
+		return githubAPIRateLimitClassSecondary
+	default:
+		return githubAPIRateLimitClassUnclassified
+	}
+}
+
+// readAndRestoreBody reads at most non2xxPeekBytes of resp.Body and replaces
+// resp.Body with a reader that replays those bytes followed by the unread
+// remainder, so the caller still reads the full body. A read error is not
+// swallowed: it re-surfaces on the caller's own read, after the prefix.
+func readAndRestoreBody(resp *http.Response) []byte {
+	if resp == nil || resp.Body == nil {
+		return nil
+	}
+	prefix, readErr := io.ReadAll(io.LimitReader(resp.Body, non2xxPeekBytes))
+	rest := io.Reader(resp.Body)
+	if readErr != nil {
+		rest = errReader{err: readErr}
+	}
+	resp.Body = peekedBody{
+		Reader: io.MultiReader(bytes.NewReader(prefix), rest),
+		Closer: resp.Body,
+	}
+	return prefix
+}
 
 // githubAPIServiceName identifies this watcher as the origin of the
 // cross-service github_api_* counters.
@@ -61,7 +112,7 @@ func GitHubAPIBucket(req *http.Request) string {
 type GitHubAPIMetrics interface {
 	// IncGitHubAPICall counts one round trip. outcome: "success", "error".
 	IncGitHubAPICall(bucket string, outcome string)
-	// IncGitHubAPIRateLimited counts one rate-limited response. class: "unclassified".
+	// IncGitHubAPIRateLimited counts one rate-limited response. class: "primary", "secondary" or "unclassified".
 	IncGitHubAPIRateLimited(bucket string, class string)
 }
 
@@ -92,13 +143,15 @@ func NewGitHubAPIMetrics(credential string, cluster string) GitHubAPIMetrics {
 				cluster,
 			).Add(0)
 		}
-		githubAPIRateLimitedTotal.WithLabelValues(
-			githubAPIServiceName,
-			credential,
-			bucket,
-			githubAPIRateLimitClassUnclassified,
-			cluster,
-		).Add(0)
+		for _, class := range githubAPIRateLimitClasses {
+			githubAPIRateLimitedTotal.WithLabelValues(
+				githubAPIServiceName,
+				credential,
+				bucket,
+				class,
+				cluster,
+			).Add(0)
+		}
 	}
 	return m
 }

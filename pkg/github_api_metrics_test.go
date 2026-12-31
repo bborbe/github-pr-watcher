@@ -6,6 +6,7 @@ package pkg_test
 
 import (
 	stderrors "errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 
@@ -168,7 +169,7 @@ var _ = Describe("GitHub API metrics", func() {
 
 	DescribeTable(
 		"counts status and rate-limit outcomes",
-		func(status int, path string, headers map[string]string, credential, bucket string, wantRateLimited bool) {
+		func(status int, path string, headers map[string]string, credential, bucket, wantClass string) {
 			apiMetrics := pkg.NewGitHubAPIMetrics(credential, githubAPITestCluster)
 			srv := httptest.NewServer(
 				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -187,13 +188,15 @@ var _ = Describe("GitHub API metrics", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Body.Close()).To(Succeed())
 
-			wantRateLimitedValue := float64(0)
-			if wantRateLimited {
-				wantRateLimitedValue = 1
+			for _, class := range []string{"primary", "secondary", "unclassified"} {
+				want := float64(0)
+				if class == wantClass {
+					want = 1
+				}
+				Expect(
+					githubAPIRateLimitedValue(credential, bucket, class),
+				).To(Equal(want))
 			}
-			Expect(
-				githubAPIRateLimitedValue(credential, bucket, "unclassified"),
-			).To(Equal(wantRateLimitedValue))
 
 			if status < 400 {
 				Expect(githubAPICallsValue(credential, bucket, "success")).To(Equal(float64(1)))
@@ -210,12 +213,12 @@ var _ = Describe("GitHub API metrics", func() {
 			nil,
 			"test-status-429",
 			"core",
-			true,
+			"unclassified",
 		),
 		Entry("403 with exhausted quota is rate limited", http.StatusForbidden, "/repos/o/r/pulls",
-			map[string]string{"X-RateLimit-Remaining": "0"}, "test-status-403-quota", "core", true),
+			map[string]string{"X-RateLimit-Remaining": "0"}, "test-status-403-quota", "core", "primary"),
 		Entry("403 with retry-after is rate limited", http.StatusForbidden, "/search/issues",
-			map[string]string{"Retry-After": "60"}, "test-status-403-retry", "search", true),
+			map[string]string{"Retry-After": "60"}, "test-status-403-retry", "search", "secondary"),
 		Entry(
 			"403 with remaining quota is not rate limited",
 			http.StatusForbidden,
@@ -225,7 +228,7 @@ var _ = Describe("GitHub API metrics", func() {
 			},
 			"test-status-403-ok",
 			"core",
-			false,
+			"",
 		),
 		Entry(
 			"404 is an error but not rate limited",
@@ -234,7 +237,7 @@ var _ = Describe("GitHub API metrics", func() {
 			nil,
 			"test-status-404",
 			"core",
-			false,
+			"",
 		),
 		Entry(
 			"200 is success",
@@ -243,7 +246,7 @@ var _ = Describe("GitHub API metrics", func() {
 			nil,
 			"test-status-200",
 			"core",
-			false,
+			"",
 		),
 	)
 
@@ -288,16 +291,64 @@ var _ = Describe("GitHub API metrics", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(afterCalls).To(Equal(beforeCalls + 6))
-		Expect(afterRateLimited).To(Equal(beforeRateLimited + 3))
+		Expect(afterRateLimited).To(Equal(beforeRateLimited + 9))
 
 		for _, bucket := range []string{"search", "graphql", "core"} {
 			for _, outcome := range []string{"success", "error"} {
 				Expect(githubAPICallsValue(credential, bucket, outcome)).To(Equal(float64(0)))
 			}
-			Expect(
-				githubAPIRateLimitedValue(credential, bucket, "unclassified"),
-			).To(Equal(float64(0)))
+			for _, class := range []string{"primary", "secondary", "unclassified"} {
+				Expect(
+					githubAPIRateLimitedValue(credential, bucket, class),
+				).To(Equal(float64(0)))
+			}
 		}
+	})
+
+	It("leaves the response body readable for the caller after classifying", func() {
+		const credential = "test-body-readable"
+		const body = `{"message":"API rate limit exceeded"}`
+		apiMetrics := pkg.NewGitHubAPIMetrics(credential, githubAPITestCluster)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(body))
+		}))
+		DeferCleanup(srv.Close)
+
+		client := srv.Client()
+		pkg.NewGitHubClient(client, apiMetrics)
+
+		resp, err := client.Get(srv.URL + "/repos/o/r/pulls")
+		Expect(err).NotTo(HaveOccurred())
+		read, readErr := io.ReadAll(resp.Body)
+		Expect(readErr).NotTo(HaveOccurred())
+		Expect(string(read)).To(Equal(body))
+		Expect(resp.Body.Close()).To(Succeed())
+
+		Expect(githubAPIRateLimitedValue(credential, "core", "primary")).To(Equal(float64(1)))
+	})
+
+	It("classifies from the body wording over the header signal", func() {
+		const credential = "test-body-wording"
+		const body = `{"message":"You have exceeded a secondary rate limit"}`
+		apiMetrics := pkg.NewGitHubAPIMetrics(credential, githubAPITestCluster)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(body))
+		}))
+		DeferCleanup(srv.Close)
+
+		client := srv.Client()
+		pkg.NewGitHubClient(client, apiMetrics)
+
+		resp, err := client.Get(srv.URL + "/repos/o/r/pulls")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Body.Close()).To(Succeed())
+
+		Expect(githubAPIRateLimitedValue(credential, "core", "secondary")).To(Equal(float64(1)))
+		Expect(githubAPIRateLimitedValue(credential, "core", "primary")).To(Equal(float64(0)))
 	})
 })
 

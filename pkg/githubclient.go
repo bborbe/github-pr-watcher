@@ -598,7 +598,7 @@ func (t *rateCapturingTransport) recordCall(
 	}
 	t.metrics.IncGitHubAPICall(bucket, outcome)
 	if isRateLimitedResponse(resp) {
-		t.metrics.IncGitHubAPIRateLimited(bucket, githubAPIRateLimitClassUnclassified)
+		t.metrics.IncGitHubAPIRateLimited(bucket, rateLimitClass(resp))
 	}
 }
 

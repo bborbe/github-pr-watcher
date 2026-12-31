@@ -145,7 +145,7 @@ var (
 
 	githubAPIRateLimitedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "github_api_rate_limited_total",
-		Help: "Total GitHub API responses rejected by rate limiting, by service, credential, request-path bucket, class and cluster. Counted when the status is 429, or 403 with X-RateLimit-Remaining: 0 or a Retry-After header; class is always unclassified until a classification rule exists.",
+		Help: "Total GitHub API responses rejected by rate limiting, by service, credential, request-path bucket, class and cluster. Counted when the status is 429, or 403 with X-RateLimit-Remaining: 0 or a Retry-After header; class is primary, secondary or unclassified from the shared bborbe/http classifier.",
 	}, []string{"service", "credential", "bucket", "class", "cluster"})
 )
 
