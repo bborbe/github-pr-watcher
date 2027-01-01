@@ -215,8 +215,17 @@ var _ = Describe("GitHub API metrics", func() {
 			"core",
 			"unclassified",
 		),
-		Entry("403 with exhausted quota is rate limited", http.StatusForbidden, "/repos/o/r/pulls",
-			map[string]string{"X-RateLimit-Remaining": "0"}, "test-status-403-quota", "core", "primary"),
+		Entry(
+			"403 with exhausted quota is rate limited",
+			http.StatusForbidden,
+			"/repos/o/r/pulls",
+			map[string]string{
+				"X-RateLimit-Remaining": "0",
+			},
+			"test-status-403-quota",
+			"core",
+			"primary",
+		),
 		Entry("403 with retry-after is rate limited", http.StatusForbidden, "/search/issues",
 			map[string]string{"Retry-After": "60"}, "test-status-403-retry", "search", "secondary"),
 		Entry(
